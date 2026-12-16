@@ -22,6 +22,10 @@ MOD_SHIFT = 0x0004
 MOD_NOREPEAT = 0x4000
 
 WM_HOTKEY = 0x0312
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+DEBOUNCE_SEC = 0.35
 
 SPECIAL_VKS = {
     **{f"F{i}": 0x6F + i for i in range(1, 13)},
@@ -153,8 +157,25 @@ class GlobalHotkeyManager(threading.Thread):
 
     def run(self):
         user32 = ctypes.windll.user32
+        user32.GetAsyncKeyState.argtypes = [ctypes.c_int]
+        user32.GetAsyncKeyState.restype = ctypes.c_short
         id_to_action: dict[int, str] = {}
+        # 双引擎兜底：RegisterHotKey (WM_HOTKEY) + GetAsyncKeyState 硬件状态轮询（防游戏吞 WM_HOTKEY，无注入无钩子）
+        poll_specs: dict[str, tuple[int, int]] = {}
+        prev_down: dict[str, bool] = {}
+        last_fired: dict[str, float] = {}
         next_id = 100
+
+        def emit_action(action: str):
+            now = time.monotonic()
+            if now - last_fired.get(action, 0.0) < DEBOUNCE_SEC:
+                return
+            last_fired[action] = now
+            if self.on_trigger:
+                try:
+                    self.on_trigger(action)
+                except Exception:
+                    pass
 
         def apply_bindings(bindings: dict[str, str]):
             nonlocal next_id
@@ -165,6 +186,8 @@ class GlobalHotkeyManager(threading.Thread):
                 except Exception:
                     pass
             id_to_action.clear()
+            poll_specs.clear()
+            prev_down.clear()
 
             status: dict[str, dict] = {}
             seen_specs: dict[tuple[int, int], str] = {}
@@ -192,6 +215,8 @@ class GlobalHotkeyManager(threading.Thread):
                 if ok:
                     id_to_action[hk_id] = action
                     seen_specs[sig] = action
+                    poll_specs[action] = (mods & ~MOD_NOREPEAT, vk)
+                    prev_down[action] = bool(user32.GetAsyncKeyState(vk) & 0x8000)
                     status[action] = {"spec": canonical, "ok": True, "error": ""}
                 else:
                     status[action] = {
@@ -221,16 +246,31 @@ class GlobalHotkeyManager(threading.Thread):
                         res_box["status"] = apply_bindings(payload)
                         done.set()
 
-                # 消费所有待处理热键消息
+                # 引擎 1：消费所有待处理 WM_HOTKEY 消息
                 while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
                     if msg.message == WM_HOTKEY:
                         action = id_to_action.get(int(msg.wParam))
-                        if action and self.on_trigger:
-                            try:
-                                self.on_trigger(action)
-                            except Exception:
-                                pass
-                time.sleep(0.03)
+                        if action:
+                            emit_action(action)
+
+                # 引擎 2：GetAsyncKeyState 硬件状态兜底轮询（适配拦截 WM_HOTKEY 的全屏游戏）
+                if poll_specs:
+                    cur_ctrl = bool(user32.GetAsyncKeyState(VK_CONTROL) & 0x8000)
+                    cur_alt = bool(user32.GetAsyncKeyState(VK_MENU) & 0x8000)
+                    cur_shift = bool(user32.GetAsyncKeyState(VK_SHIFT) & 0x8000)
+                    for action, (req_mods, vk) in list(poll_specs.items()):
+                        down = bool(user32.GetAsyncKeyState(vk) & 0x8000)
+                        was_down = prev_down.get(action, False)
+                        prev_down[action] = down
+                        if down and not was_down:
+                            if (
+                                cur_ctrl == bool(req_mods & MOD_CONTROL)
+                                and cur_alt == bool(req_mods & MOD_ALT)
+                                and cur_shift == bool(req_mods & MOD_SHIFT)
+                            ):
+                                emit_action(action)
+
+                time.sleep(0.02)
         finally:
             for hk_id in list(id_to_action.keys()):
                 try:

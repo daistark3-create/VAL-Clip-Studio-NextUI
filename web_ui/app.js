@@ -8,6 +8,9 @@ let cfgDraft = {};
 let cfgDirty = false;
 let stateEpoch = 0;
 let lastHotkeyPresetsKey = "";
+let soundVolDragging = false;
+let splashTimer = null;
+let splashCleanTimer = null;
 let lastLogKey = "";
 let currentPage = "rec";
 let themeBootSynced = false;
@@ -266,6 +269,18 @@ function applyState(st) {
   document.getElementById("swAutoKill").classList.toggle("on", !!st.config.auto_killfeed);
   document.getElementById("swAutostart").classList.toggle("on", !!st.autostart);
   document.getElementById("swOverlay").classList.toggle("on", st.config.overlay_enabled !== false);
+  const soundOn = st.config.sound_cue_enabled !== false;
+  const swSoundCue = document.getElementById("swSoundCue");
+  if (swSoundCue) swSoundCue.classList.toggle("on", soundOn);
+  const soundBlock = document.getElementById("soundCueBlock");
+  if (soundBlock) soundBlock.classList.toggle("muted", !soundOn);
+  if (!soundVolDragging) {
+    const vol = (typeof st.config.sound_cue_volume === "number") ? st.config.sound_cue_volume : 55;
+    const rngVol = document.getElementById("rngSoundVol");
+    const lblVol = document.getElementById("soundVolVal");
+    if (rngVol) rngVol.value = vol;
+    if (lblVol) lblVol.textContent = vol + "%";
+  }
   const swCloseToTray = document.getElementById("swCloseToTray");
   if (swCloseToTray) swCloseToTray.classList.toggle("on", st.config.close_to_tray !== false);
   const swAutoUpdate = document.getElementById("swAutoUpdate");
@@ -400,16 +415,21 @@ async function toggleBoolCfg(key) {
     auto_record: "swAutoRec",
     auto_killfeed: "swAutoKill",
     overlay_enabled: "swOverlay",
+    sound_cue_enabled: "swSoundCue",
     close_to_tray: "swCloseToTray",
     auto_check_update: "swAutoUpdate",
   };
   const baseCfg = (stateData && stateData.config) ? stateData.config : cfgDraft;
-  const cur = (key === "overlay_enabled" || key === "close_to_tray" || key === "auto_check_update") ? (baseCfg[key] !== false) : !!baseCfg[key];
+  const cur = (key === "overlay_enabled" || key === "sound_cue_enabled" || key === "close_to_tray" || key === "auto_check_update") ? (baseCfg[key] !== false) : !!baseCfg[key];
   const next = !cur;
   cfgDraft[key] = next;
   if (stateData && stateData.config) stateData.config[key] = next;
   const swEl = swMap[key] && document.getElementById(swMap[key]);
   if (swEl) swEl.classList.toggle("on", next);
+  if (key === "sound_cue_enabled") {
+    const sb = document.getElementById("soundCueBlock");
+    if (sb) sb.classList.toggle("muted", !next);
+  }
 
   try {
     const res = await api("/api/config", "POST", { [key]: next });
@@ -417,6 +437,9 @@ async function toggleBoolCfg(key) {
       if (res.config && stateData) stateData.config = Object.assign({}, res.config);
       if (key === "overlay_enabled") {
         toast(next ? "已开启屏幕右上角提示弹窗" : "已关闭屏幕右上角提示弹窗");
+      } else if (key === "sound_cue_enabled") {
+        toast(next ? "已开启开/停录轻柔提示音" : "已关闭开/停录提示音");
+        if (next) previewSoundCue("start", true);
       } else if (key === "close_to_tray") {
         toast(next ? "已开启：关闭窗口时保留在任务栏托盘后台运行" : "已关闭：点击窗口右上角 × 将直接退出程序");
       } else if (key === "auto_check_update") {
@@ -528,6 +551,12 @@ function renderHotkeyBar(st) {
     chip.className = "chip accent";
     chip.textContent = `⚠ ${hkSt.error || "热键占用"}`;
   }
+  const adminChip = document.getElementById("adminModeChip");
+  const elevBtn = document.getElementById("btnElevateAdmin");
+  if (adminChip && elevBtn && typeof st.is_admin === "boolean") {
+    adminChip.style.display = st.is_admin ? "" : "none";
+    elevBtn.style.display = st.is_admin ? "none" : "";
+  }
   const presets = (st.hotkey_presets || ["F8", "F7", "F10", "Alt+F8", "Ctrl+Shift+R"]).slice(0, 5);
   const presetsKey = presets.join("|");
   const box = document.getElementById("hotkeyPresets");
@@ -540,6 +569,24 @@ function renderHotkeyBar(st) {
   box.querySelectorAll(".hk-pill").forEach(btnEl => {
     btnEl.classList.toggle("active", btnEl.dataset.hk === recHk);
   });
+}
+
+async function relaunchAsAdmin() {
+  const btn = document.getElementById("btnElevateAdmin");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "等待授权…";
+  }
+  const res = await api("/api/app/relaunch_admin", "POST", {});
+  if (res.ok) {
+    toast(res.already_admin ? "当前已是管理员模式" : "正在以管理员身份重启，请稍候…");
+  } else {
+    toast(res.error || "管理员提权失败");
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "以管理员重启";
+    }
+  }
 }
 
 function startHotkeyCapture() {
@@ -601,6 +648,46 @@ async function previewOverlay(kind) {
   const res = await api("/api/overlay/preview", "POST", { kind, theme });
   if (res.ok) {
     toast(kind === "start" ? "已在屏幕右上角弹出「开始录制」提示" : "已在屏幕右上角弹出「关闭录制」提示");
+  }
+}
+
+function onSoundVolInput(val) {
+  soundVolDragging = true;
+  const v = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+  const lbl = document.getElementById("soundVolVal");
+  if (lbl) lbl.textContent = v + "%";
+}
+
+async function onSoundVolCommit(val) {
+  soundVolDragging = false;
+  stateEpoch++;
+  const v = Math.max(0, Math.min(100, parseInt(val, 10) || 0));
+  const lbl = document.getElementById("soundVolVal");
+  if (lbl) lbl.textContent = v + "%";
+  cfgDraft.sound_cue_volume = v;
+  if (stateData && stateData.config) stateData.config.sound_cue_volume = v;
+  const res = await api("/api/config", "POST", { sound_cue_volume: v });
+  if (res.ok) {
+    if (res.config && stateData) stateData.config = Object.assign({}, res.config);
+    if (v > 0) {
+      await api("/api/sound/preview", "POST", { kind: "start", volume: v });
+    }
+    toast(v > 0 ? `提示音音量已调至 ${v}%` : "提示音音量已调至 0%（静音）");
+  } else {
+    toast(res.error || "保存提示音音量失败");
+  }
+}
+
+async function previewSoundCue(kind, silentToast = false) {
+  const rng = document.getElementById("rngSoundVol");
+  const vol = rng ? Math.max(0, Math.min(100, parseInt(rng.value, 10) || 0)) : 55;
+  if (vol <= 0) {
+    if (!silentToast) toast("当前音量为 0%，请先调高音量滑块");
+    return;
+  }
+  const res = await api("/api/sound/preview", "POST", { kind, volume: vol });
+  if (res.ok && !silentToast) {
+    toast(kind === "stop" ? `正在试听「结束录制」提示音（${vol}%）` : `正在试听「开始录制」提示音（${vol}%）`);
   }
 }
 
@@ -1662,8 +1749,54 @@ async function submitManualStat() {
   else toast(res.error || "保存失败");
 }
 
+// ---- First-Launch Brand Splash Intro (Arachne 3D Emblem + 始于玩家) ----
+function dismissSplashIntro() {
+  const el = document.getElementById("appSplash");
+  if (!el) return;
+  if (splashTimer) { clearTimeout(splashTimer); splashTimer = null; }
+  if (el.classList.contains("leaving")) return;
+  el.classList.add("leaving");
+  if (splashCleanTimer) clearTimeout(splashCleanTimer);
+  splashCleanTimer = setTimeout(() => {
+    document.documentElement.classList.remove("splash-active");
+    el.classList.remove("show", "leaving");
+    splashCleanTimer = null;
+  }, 480);
+}
+
+function initSplashIntro() {
+  if (!document.documentElement.classList.contains("splash-active")) return;
+  const el = document.getElementById("appSplash");
+  if (!el) return;
+  el.classList.add("show");
+  el.classList.remove("leaving");
+  if (splashTimer) clearTimeout(splashTimer);
+  splashTimer = setTimeout(() => dismissSplashIntro(), 1850);
+}
+
+function replaySplashIntro() {
+  const el = document.getElementById("appSplash");
+  if (!el) return;
+  if (splashTimer) { clearTimeout(splashTimer); splashTimer = null; }
+  if (splashCleanTimer) { clearTimeout(splashCleanTimer); splashCleanTimer = null; }
+  document.documentElement.classList.remove("splash-active");
+  el.classList.remove("show", "leaving");
+  const clone = el.cloneNode(true);
+  el.parentNode.replaceChild(clone, el);
+  document.documentElement.classList.add("splash-active");
+  clone.classList.add("show");
+  splashTimer = setTimeout(() => dismissSplashIntro(), 1850);
+}
+
 // ---- Keyboard Shortcuts (Hotkey Capture, Space play/pause on Clip page, Esc closes modals/drawer/theater) ----
 window.addEventListener("keydown", e => {
+  if (document.documentElement.classList.contains("splash-active")) {
+    if (e.key === "Escape" || e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      dismissSplashIntro();
+      return;
+    }
+  }
   if (capturingHotkey) {
     e.preventDefault();
     e.stopPropagation();
@@ -1698,6 +1831,7 @@ window.addEventListener("keydown", e => {
 });
 
 // ---- Boot ----
+initSplashIntro();
 setVolume(Math.round(Number(safeGet("vcs_next_vol", "0.8")) * 100));
 const savedFont = safeGet("vcs_next_font", "normal");
 if (savedFont !== "normal") setFontScale(savedFont, null);

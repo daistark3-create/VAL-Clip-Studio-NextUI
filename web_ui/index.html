@@ -15,13 +15,38 @@
           if (_m) _m.setAttribute("content", "#0b1018");
         }
       }
+      if (new URLSearchParams(location.search).get("splash") === "1") {
+        document.documentElement.classList.add("splash-active");
+        try {
+          history.replaceState(null, "", location.pathname + (location.hash || ""));
+        } catch (e2) {}
+      }
     } catch (e) {}
   </script>
+  <link rel="preload" as="image" href="/splash_emblem_3d.png" />
   <link rel="icon" type="image/png" href="/icon.png" />
   <link rel="icon" href="/app.ico" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
+  <!-- First-Launch Brand Splash Intro (Arachne 3D Emblem + 始于玩家) -->
+  <div class="app-splash" id="appSplash" onclick="dismissSplashIntro()" title="点击任意处可跳过">
+    <div class="splash-ambient"></div>
+    <div class="splash-grid"></div>
+    <div class="splash-stage">
+      <div class="splash-emblem-wrap">
+        <span class="splash-ring r1"></span>
+        <span class="splash-ring r2"></span>
+        <div class="splash-halo"></div>
+        <img class="splash-emblem" src="/splash_emblem_3d.png" alt="VAL Clip Studio" />
+        <div class="splash-ground-shadow"></div>
+      </div>
+      <div class="splash-rule"></div>
+      <div class="splash-tagline">始于玩家</div>
+      <div class="splash-sub">VAL CLIP STUDIO</div>
+    </div>
+  </div>
+
   <div class="window-frame">
     <!-- 42px Custom Titlebar -->
     <header class="titlebar">
@@ -175,7 +200,11 @@
                   <svg class="ico" viewBox="0 0 24 24" style="color:var(--accent);"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/></svg>
                   <span>全局录制快捷键（任意游戏适用）</span>
                 </span>
-                <span class="chip cyan" id="hkStatusChip">● 全局已就绪</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="chip good" id="adminModeChip" style="display:none;">● 管理员模式</span>
+                  <button class="btn secondary sm admin-elevate-btn" id="btnElevateAdmin" style="display:none;" onclick="relaunchAsAdmin()" title="无畏契约等高权限游戏前台获焦时，需要管理员权限才能响应全局热键">以管理员重启</button>
+                  <span class="chip cyan" id="hkStatusChip">● 全局已就绪</span>
+                </div>
               </div>
               <div class="hotkey-bind-row">
                 <button class="hotkey-cap mono" id="recHotkeyCap" onclick="startHotkeyCapture()" title="点击后按下任意功能键或组合键重新绑定">F8</button>
@@ -183,7 +212,7 @@
                 <div class="hotkey-presets" id="hotkeyPresets"></div>
               </div>
               <div class="hotkey-hint">
-                首次按下开启录制、再次按下关闭录制（适配 LoL / 魔兽世界 / 无畏契约等全场景）；笔记本或紧凑键盘按 <kbd>Fn+8</kbd> 即触发 <kbd>F8</kbd>。
+                首次按下开启录制、再次按下关闭录制（双引擎热键，适配无畏契约 / LoL 等全场景）；紧凑键盘按 <kbd>Fn+8</kbd> 即触发 <kbd>F8</kbd>，无畏契约内请用管理员权限运行。
               </div>
             </div>
 
@@ -208,7 +237,31 @@
                 </button>
               </div>
               <div class="hotkey-hint">
-                开/停录时在显示器右上角柔和弹出，自动同步浅色/深色主题，鼠标穿透不抢占游戏焦点。
+                开/停录时在显示器右上角柔和弹出，自动同步浅色/深色主题（游戏画面请使用「窗口全屏」以正常显示悬浮窗）。
+              </div>
+              <div class="sound-cue-block" id="soundCueBlock">
+                <div class="sound-cue-head">
+                  <span class="sound-cue-title">
+                    <svg class="ico" viewBox="0 0 24 24" style="color:var(--accent);width:14px;height:14px;"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                    <span>轻柔提示音（4:3 全屏推荐）</span>
+                  </span>
+                  <button class="switch on" id="swSoundCue" onclick="toggleBoolCfg('sound_cue_enabled')" title="开关轻柔开/停录提示音"></button>
+                </div>
+                <div class="sound-cue-controls">
+                  <span class="sound-vol-lbl">音量</span>
+                  <input type="range" class="sound-vol-slider" id="rngSoundVol" min="0" max="100" step="1" value="55"
+                    onpointerdown="soundVolDragging=true"
+                    onpointerup="soundVolDragging=false"
+                    onpointercancel="soundVolDragging=false"
+                    oninput="onSoundVolInput(this.value)"
+                    onchange="onSoundVolCommit(this.value)" />
+                  <span class="mono sound-vol-val" id="soundVolVal">55%</span>
+                  <button class="btn secondary sm sound-test-btn" onclick="previewSoundCue('start')" title="试听开启录制提示音（轻柔上行双音）">试听开启</button>
+                  <button class="btn secondary sm sound-test-btn" onclick="previewSoundCue('stop')" title="试听结束录制提示音（柔和下行双音）">试听结束</button>
+                </div>
+                <div class="hotkey-hint" style="margin-top:4px;">
+                  开启为清澈上行双音、结束为柔和下行双音；松开滑块自动保存并试听。
+                </div>
               </div>
             </div>
           </div>
@@ -509,6 +562,10 @@
             <div class="form-row">
               <div class="form-label"><strong>独立运行说明</strong><span>随包内置 Python / OBS 33.0.0 / FFmpeg，所有数据保存在本机目录</span></div>
               <span class="chip cyan">本地独立版</span>
+            </div>
+            <div class="form-row">
+              <div class="form-label"><strong>品牌开场动画</strong><span>每次首次启动程序时展示 3D 徽章与「始于玩家」开场（由 Arachne 阿拉克涅路径追踪渲染）</span></div>
+              <button class="btn secondary sm" onclick="replaySplashIntro()">重播开场动画</button>
             </div>
           </div>
 

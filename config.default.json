@@ -11,6 +11,8 @@
   "audio_mic_device": "",
   "audio_system_device": "",
   "close_to_tray": true,
+  "sound_cue_enabled": true,
+  "sound_cue_volume": 55,
   "update_url": "https://api.github.com/repos/daistark3-create/VAL-Clip-Studio-NextUI/releases/latest",
   "auto_check_update": true
 }

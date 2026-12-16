@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python" />
-  <img src="https://img.shields.io/badge/Version-v1.2.16-E63946?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v1.2.17-E63946?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT License" />
 </p>
 
@@ -22,9 +22,9 @@
 ### 🎥 后台录制与全局快捷键
 - **双引擎可靠捕获**：默认通过便携版 OBS（独立 `obs-websocket` 端口 `4465`，不与本机 OBS `4455` 冲突）后台静默录制；OBS 不可用时自动回退至 FFmpeg。
 - **全游戏适用**：不仅支持无畏契约（4:3 拉伸自动铺满无黑边），同样支持任意全屏/无边框游戏。
-- **全局热键 + 屏幕右上角 HUD 悬浮提示**：
-  - 默认 `F8` 一键开/停录、`F9` 手动高光打点（均可在界面自定义）。
-  - 鼠标穿透、不抢占游戏焦点的原生 Win32 右上角状态弹窗，自动适配浅色/深色主题。
+- **全局热键 + 右上角 HUD 悬浮提示 + 轻柔双音提示音**：
+  - 双引擎监听（`RegisterHotKey` + 无注入 `GetAsyncKeyState` 硬件兜底轮询）+ 一键「以管理员重启」，高权限游戏（如国服无畏契约）内稳定触发 `F8` 开/停录与 `F9` 打点。
+  - 鼠标穿透、不抢占游戏焦点的原生 Win32 右上角状态弹窗；同时内置**轻柔上行/下行双音提示音**与 `0–100%` 音量滑动条，4:3 独占全屏下也能听声确认开停录状态。
 - **离线 OCR 自动化**：支持 RapidOCR 离线识别无畏契约进局/结束自动开停录，以及击杀播报自动多杀打点。
 - **音视频精细控制**：支持 1080p / 4:3 / 2K / 4K / 原生分辨率、30–120 fps、NVENC（无 N 卡自动回退 x264）、双轨防削波限幅混音。
 
@@ -40,7 +40,7 @@
 - 所有录像、战绩与登录凭证仅保存在程序本机目录，绝不上传第三方服务器。
 
 ### 🎨 原生级外观与系统托盘
-- **纯白浅色 / 深邃暗黑双主题**：连同 Windows 原生窗口标题栏一起无闪烁同步切换。
+- **纯白浅色 / 深邃暗黑双主题 & 3D 品牌开场动画**：连同 Windows 原生窗口标题栏一起无闪烁同步切换；首次启动呈现 Arachne 阿拉克涅路径追踪 3D 徽章与「始于玩家」极简开场动画。
 - **关闭最小化至系统托盘**：可在「偏好与外观」随时切换关闭窗口行为（隐藏到托盘后台待命 vs 直接退出）。
 
 ### 🚀 在线热更新端口（OTA）

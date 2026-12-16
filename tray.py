@@ -229,6 +229,13 @@ class TrayIcon(threading.Thread):
             if not self.hwnd:
                 self._ready.set()
                 return
+            # 管理员模式运行时允许普通权限进程发送 WM_TRAY_SHOW 唤醒主窗口（绕开 UIPI 拦截）
+            try:
+                user32.ChangeWindowMessageFilterEx.argtypes = [wt.HWND, wt.UINT, wt.DWORD, ctypes.c_void_p]
+                user32.ChangeWindowMessageFilterEx.restype = wt.BOOL
+                user32.ChangeWindowMessageFilterEx(self.hwnd, WM_TRAY_SHOW, 1, None)  # MSGFLT_ALLOW = 1
+            except Exception:
+                pass
             self.hicon = self._load_icon()
 
             nid = NOTIFYICONDATAW()

@@ -180,6 +180,8 @@ def check_update(manifest_url: str, base_dir: str = BASE, timeout: float = 12.0)
                 "sha256": "",
                 "published_at": "",
             }
+        if exc.code == 403 and "api.github.com" in u.lower():
+            raise ValueError("GitHub 接口访问频率暂时受限（每小时 60 次），请稍后再试") from exc
         raise
     try:
         raw_obj = json.loads(raw_bytes.decode("utf-8-sig"))

@@ -37,6 +37,7 @@ import match_watch
 import obs_control
 import ocr_engine
 import overlay_toast
+import sound_cue
 import tray
 import updater
 import ValorantClipStudio as vcs
@@ -333,6 +334,13 @@ def _build_demo_matches():
     return out
 
 
+def is_admin() -> bool:
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
 class StudioBackend:
     def __init__(self, start_obs_bg=True, start_hotkeys=True):
         os.makedirs(VIDEO_DIR, exist_ok=True)
@@ -344,6 +352,8 @@ class StudioBackend:
         self.cfg.setdefault("record_hotkey", "F8")
         self.cfg.setdefault("marker_hotkey", "F9")
         self.cfg.setdefault("overlay_enabled", True)
+        self.cfg.setdefault("sound_cue_enabled", True)
+        self.cfg.setdefault("sound_cue_volume", 55)
         self.cfg.setdefault("close_to_tray", True)
         self.cfg.setdefault("ui_theme", "light")
         self.cfg.setdefault("update_url", "https://api.github.com/repos/daistark3-create/VAL-Clip-Studio-NextUI/releases/latest")
@@ -365,6 +375,7 @@ class StudioBackend:
         self._agents_map, self._map_table = _load_wegame_tables()
         self.on_quit_callback = None
         self.on_restart_callback = None
+        self.on_relaunch_admin_callback = None
         self.on_theme_changed = None
 
         vinfo = updater.get_local_version_info(BASE)
@@ -387,9 +398,14 @@ class StudioBackend:
 
         self.overlay = overlay_toast.OverlayToastManager()
         self.overlay.set_theme(self.cfg.get("ui_theme", "light"))
+        self.sound_cue = sound_cue.SoundCuePlayer()
         self.hotkey_mgr = None
 
-        self.log("Next-UI 后端服务已启动（本机独立运行模式）")
+        self.log(
+            "Next-UI 后端服务已启动（本机独立运行 · 管理员高权限模式，已适配无畏契约等高权限游戏热键）"
+            if is_admin()
+            else "Next-UI 后端服务已启动（普通权限模式：若在无畏契约内按热键无反应，请点击「以管理员重启」）"
+        )
         if start_obs_bg:
             threading.Thread(target=self._boot_obs, daemon=True).start()
         if start_hotkeys:
@@ -427,7 +443,19 @@ class StudioBackend:
         if mk_st.get("spec") and not mk_st.get("ok"):
             self.log(f"⚠ 全局打点热键注册失败：{mk_st.get('error') or mk_st.get('spec')}")
 
+    def _play_sound_cue(self, kind: str, volume: int | None = None, force: bool = False):
+        if not force and not self.cfg.get("sound_cue_enabled", True):
+            return False
+        try:
+            vol = self.cfg.get("sound_cue_volume", 55) if volume is None else volume
+            vol = max(0, min(100, int(vol)))
+            return self.sound_cue.play(kind, vol)
+        except Exception:
+            return False
+
     def _show_overlay(self, kind: str, title: str, subtitle: str = "", theme: str | None = None):
+        # 无论悬浮弹窗是否开启或是否被独占全屏遮挡，只要开启了轻柔提示音就立即播放
+        self._play_sound_cue(kind)
         if not self.cfg.get("overlay_enabled", True):
             return
         try:
@@ -642,6 +670,7 @@ class StudioBackend:
                 "videos_count": len([f for f in os.listdir(VIDEO_DIR) if f.lower().endswith(".mp4")]) if os.path.isdir(VIDEO_DIR) else 0,
                 "rec_busy": self._rec_busy,
                 "app_version": self.update_state.get("version", "1.2.16"),
+                "is_admin": is_admin(),
                 "update_available": bool(self.update_state.get("update_available")),
                 "update_needs_restart": bool(self.update_state.get("needs_restart")),
                 "hotkey_presets": list(hotkeys.PRESET_HOTKEYS),
@@ -657,11 +686,17 @@ class StudioBackend:
                 "resolution", "fps", "encoder", "bitrate_mbps",
                 "auto_record", "auto_killfeed", "player_name",
                 "audio_mode", "audio_mic_device", "audio_system_device",
-                "overlay_enabled", "close_to_tray", "ui_theme",
+                "overlay_enabled", "sound_cue_enabled", "sound_cue_volume",
+                "close_to_tray", "ui_theme",
                 "update_url", "auto_check_update",
             }
             for k, v in (payload or {}).items():
                 if k in allowed:
+                    if k == "sound_cue_volume":
+                        try:
+                            v = max(0, min(100, int(round(float(v)))))
+                        except Exception:
+                            continue
                     self.cfg[k] = v
             if "ui_theme" in (payload or {}):
                 self.overlay.set_theme(self.cfg.get("ui_theme", "light"))
@@ -727,6 +762,7 @@ class StudioBackend:
     def preview_overlay(self, kind: str = "start", theme: str | None = None):
         hk = self.cfg.get("record_hotkey", "F8")
         if str(kind).lower() == "stop":
+            self._play_sound_cue("stop")
             self.overlay.show(
                 kind="stop",
                 title="关闭录制",
@@ -735,6 +771,7 @@ class StudioBackend:
                 theme=theme or self.cfg.get("ui_theme", "light"),
             )
         else:
+            self._play_sound_cue("start")
             self.overlay.show(
                 kind="start",
                 title="开始录制",
@@ -743,6 +780,16 @@ class StudioBackend:
                 theme=theme or self.cfg.get("ui_theme", "light"),
             )
         return {"ok": True}
+
+    def preview_sound(self, kind: str = "start", volume: int | None = None):
+        k = "stop" if str(kind or "").lower() == "stop" else "start"
+        vol = self.cfg.get("sound_cue_volume", 55) if volume is None else volume
+        try:
+            vol = max(0, min(100, int(round(float(vol)))))
+        except Exception:
+            vol = 55
+        played = self._play_sound_cue(k, volume=vol, force=True)
+        return {"ok": True, "played": bool(played), "kind": k, "volume": vol}
 
     def save_player_name(self, name: str):
         name = (name or "").strip()
@@ -1426,6 +1473,8 @@ def make_handler(backend: StudioBackend):
                 return self._serve_file(os.path.join(BASE, "app.ico"), "image/x-icon")
             if p == "/icon.png":
                 return self._serve_file(os.path.join(BASE, "icon.png"), "image/png")
+            if p == "/splash_emblem_3d.png":
+                return self._serve_file(os.path.join(WEB_DIR, "splash_emblem_3d.png"), "image/png")
 
             if p.startswith("/assets/agents/"):
                 raw_name = urllib.parse.unquote(p[len("/assets/agents/"):])
@@ -1475,6 +1524,8 @@ def make_handler(backend: StudioBackend):
                 return self._send_json(backend.set_theme(body.get("theme", "light"), body.get("page", "")))
             if p == "/api/overlay/preview":
                 return self._send_json(backend.preview_overlay(body.get("kind", "start"), body.get("theme")))
+            if p == "/api/sound/preview":
+                return self._send_json(backend.preview_sound(body.get("kind", "start"), body.get("volume")))
             if p == "/api/player-name":
                 return self._send_json(backend.save_player_name(body.get("player_name", "")))
             if p == "/api/autostart":
@@ -1523,6 +1574,13 @@ def make_handler(backend: StudioBackend):
                 return self._send_json(backend.check_for_update(url=url_arg, silent=False))
             if p == "/api/update/apply":
                 return self._send_json(backend.apply_pending_update())
+            if p == "/api/app/relaunch_admin":
+                if is_admin():
+                    return self._send_json({"ok": True, "already_admin": True})
+                if backend.on_relaunch_admin_callback:
+                    res = backend.on_relaunch_admin_callback()
+                    return self._send_json(res)
+                return self._send_json({"ok": False, "error": "当前模式不支持提权重启"})
             if p == "/api/app/restart":
                 self._send_json({"ok": True})
                 if backend.on_restart_callback:
@@ -1712,24 +1770,36 @@ def main():
     server_only = "--server-only" in sys.argv
     no_obs = "--no-obs" in sys.argv
     start_in_tray = "--tray" in sys.argv
+    relaunch_wait = "--relaunch-wait" in sys.argv
     port_arg = 8788
     for a in sys.argv[1:]:
         if a.startswith("--port="):
             port_arg = int(a.split("=", 1)[1])
 
-    _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ValorantClipStudioNextUIInstance")
-    if not server_only and ctypes.windll.kernel32.GetLastError() == 183:
-        try:
-            hwnd = ctypes.windll.user32.FindWindowW(TRAY_CLASS_NAME, None)
-            if hwnd:
-                ctypes.windll.user32.PostMessageW(hwnd, tray.WM_TRAY_SHOW, 0, 0)
-            else:
-                app_hwnd = _find_app_window()
-                if app_hwnd:
-                    _focus_app_window(app_hwnd)
-        except Exception:
-            pass
-        sys.exit(0)
+    _mutex = None
+    if relaunch_wait and not server_only:
+        deadline = time.time() + 6.0
+        while time.time() < deadline:
+            m = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ValorantClipStudioNextUIInstance")
+            if ctypes.windll.kernel32.GetLastError() != 183:
+                _mutex = m
+                break
+            ctypes.windll.kernel32.CloseHandle(m)
+            time.sleep(0.15)
+    if _mutex is None:
+        _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ValorantClipStudioNextUIInstance")
+        if not server_only and ctypes.windll.kernel32.GetLastError() == 183:
+            try:
+                hwnd = ctypes.windll.user32.FindWindowW(TRAY_CLASS_NAME, None)
+                if hwnd:
+                    ctypes.windll.user32.PostMessageW(hwnd, tray.WM_TRAY_SHOW, 0, 0)
+                else:
+                    app_hwnd = _find_app_window()
+                    if app_hwnd:
+                        _focus_app_window(app_hwnd)
+            except Exception:
+                pass
+            sys.exit(0)
 
     port = _pick_port(port_arg)
     backend = StudioBackend(start_obs_bg=not no_obs, start_hotkeys=not server_only)
@@ -1746,6 +1816,7 @@ def main():
         "frame_theme": None,
         "switching_theme": False,
         "pending_theme": None,
+        "splash_played": False,
     }
 
     edge = _find_edge() if not server_only else None
@@ -1755,7 +1826,12 @@ def main():
 
     def _spawn_edge_locked(mode, page="", geom=None):
         theme_dir = _ensure_edge_frame_theme(profile_dir, mode)
-        target_url = f"{url}#page={page}" if page in ("rec", "lib", "stats", "settings") else url
+        show_splash = not win_state["splash_played"]
+        if show_splash:
+            win_state["splash_played"] = True
+        qs = "?splash=1" if show_splash else ""
+        frag = f"#page={page}" if page in ("rec", "lib", "stats", "settings") else ""
+        target_url = f"{url}{qs}{frag}"
         cmd = [
             edge,
             f"--app={target_url}",
@@ -1895,8 +1971,26 @@ def main():
                 pass
         do_quit()
 
+    def do_relaunch_admin():
+        if server_only:
+            return {"ok": False, "error": "服务端调试模式不支持 UAC 提权"}
+        try:
+            py_exe = os.path.join(BASE, "python", "pythonw.exe")
+            if not os.path.isfile(py_exe):
+                py_exe = sys.executable
+            script = os.path.join(BASE, "next_app.py")
+            params = f'"{script}" --relaunch-wait'
+            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", py_exe, params, BASE, 1)
+            if int(rc) <= 32:
+                return {"ok": False, "error": "已取消管理员授权，程序保持当前普通模式运行"}
+            threading.Timer(0.18, do_quit).start()
+            return {"ok": True}
+        except Exception as exc:
+            return {"ok": False, "error": f"拉起管理员权限失败：{exc}"}
+
     backend.on_quit_callback = do_quit
     backend.on_restart_callback = do_restart
+    backend.on_relaunch_admin_callback = do_relaunch_admin
     backend.on_theme_changed = switch_window_theme
     print(f"Valorant Clip Studio Next-UI running at {url}", flush=True)
 
