@@ -1,0 +1,13 @@
+# Core runtime dependencies (Windows 10/11, Python 3.10+)
+numpy>=1.26.0
+opencv-python>=4.10.0
+pillow>=10.0.0
+requests>=2.31.0
+websocket-client>=1.8.0
+
+# Offline HUD / killfeed OCR
+rapidocr>=2.0.0
+onnxruntime>=1.18.0
+
+# Optional: DXGI fast screen capture fallback
+dxcam>=0.0.5

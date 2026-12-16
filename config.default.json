@@ -1,0 +1,16 @@
+{
+  "resolution": 0,
+  "fps": 60,
+  "encoder": "nvenc",
+  "bitrate_mbps": 20,
+  "auto_record": true,
+  "auto_capture_stats": false,
+  "auto_killfeed": false,
+  "player_name": "",
+  "audio_mode": "both",
+  "audio_mic_device": "",
+  "audio_system_device": "",
+  "close_to_tray": true,
+  "update_url": "https://api.github.com/repos/daistark3-create/VAL-Clip-Studio-NextUI/releases/latest",
+  "auto_check_update": true
+}

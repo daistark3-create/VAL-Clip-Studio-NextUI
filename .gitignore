@@ -1,0 +1,30 @@
+# === 个人数据与运行时状态（严禁提交） ===
+config.json
+stats.json
+_wegame_auth.json
+录像/
+剪辑/
+_logs/
+_edge_profile/
+_update_backup/
+_release_out/
+
+# === 大体积内置运行时（请通过 Releases 分发） ===
+python/
+tools/
+ffmpeg.exe
+
+# === Python / 系统临时文件 ===
+__pycache__/
+*.py[cod]
+*$py.class
+*.upd_tmp
+*.log
+*.lnk
+Cached Theme.pak
+.venv/
+venv/
+.pytest_cache/
+Thumbs.db
+desktop.ini
+.DS_Store

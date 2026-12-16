@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" id="metaThemeColor" content="#ffffff" />
+  <title>&#8203;</title>
+  <script>
+    try {
+      var _t = localStorage.getItem("vcs_next_theme");
+      if (_t === "dark" || _t === "light") {
+        document.documentElement.setAttribute("data-theme", _t);
+        if (_t === "dark") {
+          var _m = document.getElementById("metaThemeColor");
+          if (_m) _m.setAttribute("content", "#0b1018");
+        }
+      }
+    } catch (e) {}
+  </script>
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="icon" href="/app.ico" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="window-frame">
+    <!-- 42px Custom Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <button class="theme-switch" id="themeBtn" title="一键切换浅色/深色主题">
+          <svg class="ico" id="themeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+          <span id="themeLabel">浅色默认</span>
+        </button>
+        <span class="chip">Next-UI 实装版</span>
+      </div>
+
+      <div class="titlebar-center">
+        <span class="pulse-dot" id="topDot"></span>
+        <span id="topStatus">正在连接本机后端…</span>
+      </div>
+
+      <div class="titlebar-right">
+        <button class="btn ghost xs" onclick="showObsWindow()">显示 OBS</button>
+        <button class="btn ghost xs danger" onclick="confirmQuit()">退出程序</button>
+      </div>
+    </header>
+
+    <div class="app-body">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-logo"><img src="/icon.png" alt="Logo" /></div>
+          <div>
+            <div class="brand-name">VAL CLIP STUDIO</div>
+            <div class="brand-sub">NEXT-UI · STUDIO</div>
+          </div>
+        </div>
+
+        <div class="nav-group-label">工作台</div>
+        <nav class="nav-list">
+          <button class="nav-item active" data-page="rec">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+            <span>录制控制台</span>
+            <span class="nav-pill" id="navRecBadge">待机</span>
+          </button>
+          <button class="nav-item" data-page="lib">
+            <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 4v16M17 4v16M2 12h20"/></svg>
+            <span>录像库与剪辑</span>
+            <span class="nav-pill tabular" id="navLibCount">0</span>
+          </button>
+          <button class="nav-item" data-page="stats">
+            <svg class="ico" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="m7 14 4-4 4 3 5-6"/></svg>
+            <span>战绩复盘</span>
+            <span class="nav-pill tabular" id="navStatsCount">0</span>
+          </button>
+        </nav>
+
+        <div class="nav-group-label" style="margin-top:8px;">管理</div>
+        <nav class="nav-list">
+          <button class="nav-item" data-page="settings">
+            <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>偏好与外观</span>
+            <span class="nav-pill accent" id="navUpdateBadge" style="display:none;">新版本</span>
+          </button>
+        </nav>
+
+        <div class="sidebar-spacer"></div>
+
+        <div class="trust-card">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+          <div>
+            <strong>本地优先 · 独立运行</strong>
+            <p>凭据、录像与战绩仅保存在本机目录，零云端上传。</p>
+          </div>
+        </div>
+
+        <button class="account-card" id="sidebarAccountBtn" onclick="onAccountCardClick()">
+          <div class="avatar" id="accAvatar">WG</div>
+          <div class="acc-meta">
+            <strong id="accTitle">未连接 WeGame</strong>
+            <span><i class="rank-dot off" id="accDot"></i><span id="accSub">点击扫码同步战绩</span></span>
+          </div>
+          <svg class="ico" viewBox="0 0 24 24" style="color:var(--muted)"><path d="m9 18 6-6-6-6"/></svg>
+        </button>
+      </aside>
+
+      <!-- Main Content -->
+      <main class="main">
+        <!-- ===================== PAGE 1: RECORDING ===================== -->
+        <section class="page active" id="page-rec">
+          <div class="page-header">
+            <div>
+              <div class="eyebrow">CAPTURE CONSOLE</div>
+              <h1>录制控制台</h1>
+              <p>便携 OBS 后台全场景捕获，支持任意游戏（无畏契约 / 英雄联盟 / 魔兽世界等）全局快捷键开停录与右上角悬浮提示。</p>
+            </div>
+            <div class="actions">
+              <button class="btn secondary" onclick="addLiveMarker()">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                <span id="btnMarkerText">手动打点 (F9)</span>
+              </button>
+              <button class="btn primary" id="btnRecToggle" onclick="toggleRecord()">
+                <svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg>
+                <span id="btnRecText">开始录制 (F8)</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="rec-hero">
+            <div class="card rec-banner">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <span class="chip cyan" id="recStatusChip">● 检测 OBS 中…</span>
+                  <span class="chip good" id="nvencChip">NVENC 检测中</span>
+                  <span class="chip">双轨 -6 dB 限幅</span>
+                  <span class="chip">4:3 自动铺满无黑边</span>
+                </div>
+                <span class="mono" id="specSummary" style="font-size:11.5px;color:var(--muted);white-space:nowrap;">1920×1080 · 60fps · 20 Mbps</span>
+              </div>
+
+              <div class="rec-metrics">
+                <div class="metric-box"><label>录制时长</label><div class="val mono" id="mDur">00:00</div></div>
+                <div class="metric-box"><label>本场打点</label><div class="val mono" id="mMarks">0</div></div>
+                <div class="metric-box"><label>当前体积</label><div class="val mono" id="mSize">--</div></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">自动化与多杀侦测</span>
+                <span class="chip blue">RapidOCR 离线</span>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>局内自动开停录</strong><span>检测到进入局内自动录制，结束自动停止</span></div>
+                <button class="switch" id="swAutoRec" onclick="toggleBoolCfg('auto_record')"></button>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>自动侦测多杀</strong><span>识别右上角击杀播报自动打点</span></div>
+                <button class="switch" id="swAutoKill" onclick="toggleBoolCfg('auto_killfeed')"></button>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>游戏内角色名</strong><span>保存后自动开启多杀侦测</span></div>
+                <div style="display:flex;gap:6px;">
+                  <input class="input" style="width:130px;" id="playerNameInput" placeholder="输入游戏名" />
+                  <button class="btn secondary sm" onclick="savePlayerName()">保存游戏名</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Global Record Hotkey & Top-Right HUD Overlay Bar -->
+          <div class="card hotkey-hud-card">
+            <div class="hotkey-col">
+              <div class="card-head" style="margin-bottom:8px;">
+                <span class="card-title">
+                  <svg class="ico" viewBox="0 0 24 24" style="color:var(--accent);"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 13h8"/></svg>
+                  <span>全局录制快捷键（任意游戏适用）</span>
+                </span>
+                <span class="chip cyan" id="hkStatusChip">● 全局已就绪</span>
+              </div>
+              <div class="hotkey-bind-row">
+                <button class="hotkey-cap mono" id="recHotkeyCap" onclick="startHotkeyCapture()" title="点击后按下任意功能键或组合键重新绑定">F8</button>
+                <button class="btn secondary sm" id="btnBindHotkey" onclick="startHotkeyCapture()">点击改键</button>
+                <div class="hotkey-presets" id="hotkeyPresets"></div>
+              </div>
+              <div class="hotkey-hint">
+                首次按下开启录制、再次按下关闭录制（适配 LoL / 魔兽世界 / 无畏契约等全场景）；笔记本或紧凑键盘按 <kbd>Fn+8</kbd> 即触发 <kbd>F8</kbd>。
+              </div>
+            </div>
+
+            <div class="hotkey-divider"></div>
+
+            <div class="hud-col">
+              <div class="card-head" style="margin-bottom:8px;">
+                <span class="card-title">
+                  <svg class="ico" viewBox="0 0 24 24" style="color:var(--cyan);"><rect x="3" y="4" width="18" height="14" rx="2"/><rect x="12" y="6.5" width="6.5" height="3.5" rx="1" fill="currentColor" stroke="none"/><path d="M8 21h8M12 18v3"/></svg>
+                  <span>屏幕右上角提示弹窗</span>
+                </span>
+                <button class="switch on" id="swOverlay" onclick="toggleBoolCfg('overlay_enabled')" title="开关右上角悬浮提示"></button>
+              </div>
+              <div class="hud-preview-row">
+                <button class="btn secondary sm" onclick="previewOverlay('start')">
+                  <span class="dot-inline rec"></span>
+                  <span>预览「开始录制」</span>
+                </button>
+                <button class="btn secondary sm" onclick="previewOverlay('stop')">
+                  <span class="dot-inline stop"></span>
+                  <span>预览「关闭录制」</span>
+                </button>
+              </div>
+              <div class="hotkey-hint">
+                开/停录时在显示器右上角柔和弹出，自动同步浅色/深色主题，鼠标穿透不抢占游戏焦点。
+              </div>
+            </div>
+          </div>
+
+          <div class="rec-grid">
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">视频与编码参数</span>
+                <button class="btn primary sm" id="btnSaveCfg" onclick="saveConfig()">保存设置</button>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>输出分辨率</strong><span>4:3 拉伸游戏自动铺满画布无黑边，未捕获时桌面垫底</span></div>
+                <select class="select" id="selRes" onchange="onResolutionChange(this.value)"></select>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>目标帧率</strong><span>30 / 60 / 90 / 120 fps</span></div>
+                <div class="seg" id="segFps"></div>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>编码器</strong><span>无 N 卡环境自动回退 x264</span></div>
+                <div class="seg" id="segEnc">
+                  <button data-val="nvenc">NVENC</button>
+                  <button data-val="x264">x264 CPU</button>
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>视频码率</strong><span>当前 <span class="mono" id="bitrateVal">20</span> Mbps</span></div>
+                <input type="range" id="rngBitrate" min="8" max="50" value="20" style="width:155px;accent-color:var(--accent);" oninput="onBitrateInput(this.value)" />
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">音频与运行日志</span>
+                <span class="chip">GetSpecialInputs 防炸麦</span>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>采集音源</strong><span>桌面声与麦克风独立限幅</span></div>
+                <div class="seg" id="segAudio"></div>
+              </div>
+              <div class="form-row">
+                <div class="form-label"><strong>开机自启 (Next-UI)</strong><span>独立注册表项，不影响原版自启</span></div>
+                <button class="switch" id="swAutostart" onclick="toggleAutostart()"></button>
+              </div>
+              <div style="margin-top:12px;">
+                <div style="font-size:11px;color:var(--muted);margin-bottom:6px;display:flex;justify-content:space-between;">
+                  <span>实时运行日志</span><span class="mono" id="gameProcTag">等待游戏启动</span>
+                </div>
+                <div class="log-box mono" id="recLog"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== PAGE 2: CLIP LIBRARY & PLAYER ===================== -->
+        <section class="page" id="page-lib">
+          <div class="page-header">
+            <div>
+              <div class="eyebrow">MEDIA &amp; TIMELINE STUDIO</div>
+              <h1>录像库与剪辑</h1>
+              <p>右侧支持真实视频播放、大屏/全屏展开、音量调节与关键帧对齐无损导出（-c copy）。</p>
+            </div>
+            <div class="actions">
+              <button class="btn ghost sm" onclick="loadVideos()">刷新列表</button>
+              <button class="btn ghost sm" onclick="openSelectedFolder()">打开所在文件夹</button>
+              <button class="btn secondary sm" onclick="openSelectedSystem()">系统播放器打开</button>
+              <button class="btn ghost sm danger" onclick="confirmDeleteVideo()">删除录像</button>
+            </div>
+          </div>
+
+          <div class="lib-layout">
+            <div class="card clip-list-card">
+              <input class="input" id="clipSearch" placeholder="按文件名或日期筛选录像…" oninput="renderVideoList()" />
+              <div class="clip-items" id="clipList"></div>
+            </div>
+
+            <div class="card editor-card" id="editorCard">
+              <div class="editor-top-bar">
+                <div style="display:flex;align-items:center;gap:8px;min-width:0;flex:1;">
+                  <span class="chip accent" id="edBadge">内置剪辑</span>
+                  <strong class="mono" id="edTitle" style="font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">未选择录像</strong>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button class="btn secondary sm" id="btnTheater" onclick="toggleTheater()" title="放大预览铺满整个程序窗口 (Esc 退出)">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+                    <span id="theaterLabel">大屏预览</span>
+                  </button>
+                  <button class="btn ghost sm" id="btnFullscreen" onclick="toggleFullscreen()" title="原生系统全屏播放">
+                    <svg class="ico" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/></svg>
+                    <span id="fsLabel">全屏</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="video-stage" id="videoStage">
+                <video id="videoEl" preload="metadata" playsinline style="display:none;"></video>
+                <div class="video-empty" id="videoEmpty">
+                  <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="4" width="20" height="16" rx="2"/><polygon points="10 9 15 12 10 15 10 9"/></svg>
+                  <div style="font-size:13.5px;font-weight:600;color:#e2e8f0;">从左侧选择一条录像开始预览与剪辑</div>
+                  <div style="font-size:12px;">录制完成后将自动出现在录像库中，支持原声播放、音量控制与大屏预览</div>
+                </div>
+                <div class="export-done-banner" id="exportDoneBanner">导出成功</div>
+              </div>
+
+              <div class="timeline-wrap">
+                <div class="timeline-track" id="timelineTrack">
+                  <div class="tl-rail" id="tlRail">
+                    <div class="tl-progress" id="tlProgress"></div>
+                    <div class="tl-range" id="tlRange" style="display:none;"></div>
+                    <div id="tlSegsLayer"></div>
+                    <div id="tlMarkersLayer"></div>
+                    <div class="tl-io-pin in" id="tlMarkIn" style="display:none;" onclick="event.stopPropagation();jumpToMark('in')" title="入点"><span>入</span></div>
+                    <div class="tl-io-pin out" id="tlMarkOut" style="display:none;" onclick="event.stopPropagation();jumpToMark('out')" title="出点"><span>出</span></div>
+                    <div class="tl-head" id="tlHead" style="left:0%;"></div>
+                  </div>
+                </div>
+
+                <div class="controls-row">
+                  <div class="controls-group">
+                    <button class="btn primary sm" id="btnPlay" onclick="togglePlay()">▶ 播放</button>
+                    <button class="btn secondary sm" onclick="stepVideo(-5)">⏮ -5s</button>
+                    <button class="btn secondary sm" onclick="stepVideo(5)">+5s ⏭</button>
+                    <button class="btn ghost sm" onclick="jumpMarker(-1)">上一个打点</button>
+                    <button class="btn ghost sm" onclick="jumpMarker(1)">下一个打点</button>
+                    <button class="btn secondary sm" onclick="markInOut('in')">标记入点</button>
+                    <button class="btn secondary sm" onclick="markInOut('out')">标记出点</button>
+                    <button class="btn primary sm" onclick="addSegment()">+ 添加为片段</button>
+                  </div>
+
+                  <div class="controls-group">
+                    <span class="mono" id="edPos" style="font-size:12px;color:var(--text-2);">00:00 / 00:00</span>
+                    <div class="volume-wrap" title="声音控制（点击图标静音/取消静音）">
+                      <button id="btnMute" onclick="toggleMute()" style="display:inline-flex;align-items:center;color:var(--text-2);">
+                        <svg class="ico" id="volIcon" viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+                      </button>
+                      <input type="range" id="volSlider" min="0" max="100" value="80" oninput="setVolume(this.value)" />
+                      <span class="mono" id="volPct" style="font-size:11px;min-width:30px;text-align:right;">80%</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="segments-strip">
+                  <div class="seg-pills" id="segPills"></div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span class="mono" id="edInOut" style="font-size:11px;color:var(--muted);"></span>
+                    <button class="btn ghost xs" onclick="renameSelectedSegment()">重命名</button>
+                    <button class="btn ghost xs danger" onclick="deleteSelectedSegment()">删除片段</button>
+                    <button class="btn secondary sm" onclick="exportSelected()">导出选中</button>
+                    <button class="btn primary sm" onclick="exportAllSegments()">全部导出</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== PAGE 3: STATS ===================== -->
+        <section class="page" id="page-stats">
+          <div class="page-header">
+            <div>
+              <div class="eyebrow">PERFORMANCE OVERVIEW</div>
+              <h1>战绩复盘</h1>
+              <p>仅保留最近 50 局 · 同步 WeGame 对局与十人详情，点选任意场次从右侧弹出完整地图与特工计分板。</p>
+            </div>
+            <div class="actions">
+              <button class="btn ghost sm" onclick="openManualModal()">录入本局</button>
+              <button class="btn primary sm" id="btnSyncWeGame" onclick="syncWeGame()">
+                <svg class="ico" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                <span>刷新战绩</span>
+              </button>
+              <button class="btn ghost sm danger" id="btnLogout" onclick="confirmLogout()" style="display:none;">退出登录</button>
+            </div>
+          </div>
+
+          <!-- Empty / Landing State -->
+          <div class="card stats-landing" id="statsLanding" style="display:none;">
+            <span class="chip accent">WeGame 战绩同步</span>
+            <h2>记录你的每一场高光</h2>
+            <p>扫码连接 WeGame 自动拉取最近 50 场对局（含特工头像、高清地图与 10 人计分板），也可以先加载内置演示数据预览完整界面。</p>
+            <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+              <button class="btn primary" onclick="openQrModal('wechat')">扫码连接 WeGame</button>
+              <button class="btn secondary" onclick="loadDemoStats()">体验演示数据</button>
+              <button class="btn ghost" onclick="openManualModal()">手动录入本局</button>
+            </div>
+          </div>
+
+          <!-- Main Stats Views -->
+          <div id="statsContent" style="display:none;">
+            <div class="subtabs">
+              <div class="seg" id="statsTabs">
+                <button class="active" data-stab="overview">总览</button>
+                <button data-stab="records">对局记录</button>
+                <button data-stab="maps">地图分析</button>
+              </div>
+              <div class="seg" id="modeFilterSeg">
+                <button class="active" data-mode="all">全部模式</button>
+                <button data-mode="竞技">竞技</button>
+                <button data-mode="普通">普通</button>
+                <button data-mode="极速">极速</button>
+              </div>
+            </div>
+
+            <!-- Overview -->
+            <div id="stab-overview">
+              <div class="kpi-grid" id="kpiGrid"></div>
+              <div class="charts-grid">
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <div class="card-title">表现分趋势（0–500）</div>
+                      <div class="card-sub">悬停节点查看对应地图、特工与比分</div>
+                    </div>
+                    <span class="chip accent" id="trendHoverInfo">—</span>
+                  </div>
+                  <svg id="trendSvg" viewBox="0 0 600 205" style="width:100%;height:205px;overflow:visible;"></svg>
+                </div>
+                <div class="card">
+                  <div class="card-head">
+                    <div>
+                      <div class="card-title">五维战斗画像</div>
+                      <div class="card-sub">基于当前筛选对局的综合维度</div>
+                    </div>
+                    <span class="chip cyan" id="radarTag">综合评估</span>
+                  </div>
+                  <svg id="radarSvg" viewBox="0 0 260 205" style="width:100%;height:205px;"></svg>
+                </div>
+              </div>
+            </div>
+
+            <!-- Records (Paginated 10/page, real map photo + real agent avatar) -->
+            <div id="stab-records" style="display:none;">
+              <div class="card" style="padding:0;overflow:hidden;">
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>结果</th><th>地图 · 时间</th><th>特工</th><th>模式</th>
+                        <th>K/D/A</th><th>KD</th><th>KDA</th><th>表现分</th><th>爆头</th><th>ADR</th>
+                      </tr>
+                    </thead>
+                    <tbody id="recordsBody"></tbody>
+                  </table>
+                </div>
+                <div class="pagination">
+                  <span id="pageInfo">第 1 页</span>
+                  <div style="display:flex;gap:6px;" id="pageBtns"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Map Analysis (Real HD Map Splash Cards) -->
+            <div id="stab-maps" style="display:none;">
+              <div style="font-size:12.5px;color:var(--muted);margin-bottom:12px;">每张地图，都有你的主场（自动排除团队死斗地图）</div>
+              <div class="map-grid" id="mapGrid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================== PAGE 4: SETTINGS ===================== -->
+        <section class="page" id="page-settings">
+          <div class="page-header">
+            <div>
+              <div class="eyebrow">PREFERENCES</div>
+              <h1>偏好与外观</h1>
+              <p>默认浅色极简风格，可一键切换暗黑战术模式、调节全局字号与窗口关闭行为。</p>
+            </div>
+          </div>
+          <div class="card" style="max-width:740px;">
+            <div class="form-row">
+              <div class="form-label"><strong>外观主题</strong><span>默认浅色，也可在左上角顶栏随时切换</span></div>
+              <div class="seg" id="themeSeg">
+                <button class="active" onclick="setTheme('light')">浅色（默认）</button>
+                <button onclick="setTheme('dark')">深色战术</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-label"><strong>界面字号</strong><span>自适应不同分辨率与屏幕缩放</span></div>
+              <div class="seg" id="fontSeg">
+                <button data-font="compact" onclick="setFontScale('compact',this)">紧凑</button>
+                <button class="active" data-font="normal" onclick="setFontScale('normal',this)">标准</button>
+                <button data-font="large" onclick="setFontScale('large',this)">舒适</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-label">
+                <strong>关闭窗口时保留在任务栏托盘</strong>
+                <span>开启后点击右上角 × 关闭窗口将收进任务栏隐藏图标继续后台运行（快捷键与自动录制保持生效）；彻底退出请点右上角「退出程序」或托盘右键退出</span>
+              </div>
+              <button class="switch on" id="swCloseToTray" onclick="toggleBoolCfg('close_to_tray')" title="开关关闭窗口时保留在任务栏系统托盘"></button>
+            </div>
+            <div class="form-row">
+              <div class="form-label"><strong>WeGame 账号连接</strong><span>扫码拉取最近 50 场对局与 10 人详情</span></div>
+              <div style="display:flex;gap:8px;">
+                <button class="btn secondary sm" onclick="openQrModal('wechat')">微信扫码</button>
+                <button class="btn secondary sm" onclick="openQrModal('qq')">QQ 扫码</button>
+              </div>
+            </div>
+            <div class="form-row">
+              <div class="form-label"><strong>独立运行说明</strong><span>随包内置 Python / OBS 33.0.0 / FFmpeg，所有数据保存在本机目录</span></div>
+              <span class="chip cyan">本地独立版</span>
+            </div>
+          </div>
+
+          <div class="card" style="max-width:740px;margin-top:14px;">
+            <div class="card-head" style="margin-bottom:6px;">
+              <span class="card-title">
+                <svg class="ico" viewBox="0 0 24 24" style="color:var(--cyan);"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>在线更新与推送端口</span>
+              </span>
+              <span class="chip cyan mono" id="appVersionChip">v1.2.16</span>
+            </div>
+
+            <div class="form-row">
+              <div class="form-label">
+                <strong>更新源地址</strong>
+                <span>支持自定义 manifest.json 直链或 GitHub Releases latest 接口；分享前可预填在 config.default.json</span>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <input class="input mono" id="updateUrlInput" style="width:270px;font-size:11.5px;" placeholder="https://.../manifest.json" />
+                <button class="btn secondary sm" onclick="saveUpdateUrl()">保存地址</button>
+              </div>
+            </div>
+
+            <div class="form-row">
+              <div class="form-label">
+                <strong>启动时自动检查更新</strong>
+                <span>打开程序后静默检查新版本并在侧栏提醒（不自动覆盖，需手动确认更新）</span>
+              </div>
+              <button class="switch on" id="swAutoUpdate" onclick="toggleBoolCfg('auto_check_update')" title="开关启动时自动检查更新"></button>
+            </div>
+
+            <div class="form-row">
+              <div class="form-label">
+                <strong>版本状态与一键更新</strong>
+                <span id="updateStatusText">暂未配置更新源地址</span>
+              </div>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <button class="btn secondary sm" id="btnCheckUpdate" onclick="checkUpdateNow()">检查更新</button>
+                <button class="btn primary sm" id="btnApplyUpdate" onclick="applyUpdateNow()" style="display:none;">立即更新</button>
+                <button class="btn primary sm" id="btnRestartUpdate" onclick="restartAfterUpdate()" style="display:none;">立即重启生效</button>
+              </div>
+            </div>
+
+            <div class="update-notes-box" id="updateNotesBox" style="display:none;">
+              <div class="update-notes-head">
+                <strong id="updateNotesTitle">发现新版本</strong>
+                <span class="mono" id="updateNotesDate" style="font-size:11px;color:var(--muted);"></span>
+              </div>
+              <pre class="update-notes-body" id="updateNotesBody"></pre>
+              <div class="update-notes-foot">仅增量更新代码与界面文件（约百 KB），不会覆盖你的录像、战绩与登录凭据；更新前自动备份可回滚。</div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Right Slide-Over Match Detail Drawer (Top HD Map Photo + My Agent Avatar + 10P Roster with Agent Avatars) -->
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="if(event.target===this)closeDrawer()">
+    <div class="drawer">
+      <div class="drawer-hero">
+        <img id="drMapImg" alt="" />
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <span class="chip" id="drModeChip" style="background:rgba(15,23,42,0.55);color:#f8fafc;border-color:rgba(255,255,255,0.2);">竞技</span>
+          <button class="btn ghost xs" style="color:#fff;border-color:rgba(255,255,255,0.28);background:rgba(15,23,42,0.45);" onclick="closeDrawer()">关闭 (Esc)</button>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;">
+          <div>
+            <div style="font-size:21px;font-weight:750;" id="drMapName">地图</div>
+            <div class="mono" style="font-size:12px;opacity:.85;margin-top:2px;" id="drMeta">时间 · 比分</div>
+          </div>
+          <span class="res-badge win" id="drResultBadge" style="font-size:12.5px;height:28px;">胜利 13/9</span>
+        </div>
+      </div>
+
+      <div class="drawer-scroll">
+        <!-- My Performance Card with Large Real Agent Avatar -->
+        <div class="card my-match-card">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <img class="agent-ava lg" id="drMyAgentImg" alt="" />
+              <div>
+                <div style="font-size:14px;font-weight:700;" id="drMyAgentName">特工</div>
+                <div class="mono" style="font-size:22px;font-weight:750;letter-spacing:-0.02em;" id="drMyKda">0 / 0 / 0</div>
+              </div>
+            </div>
+            <button class="btn ghost xs danger" id="drDeleteBtn">删除此条</button>
+          </div>
+          <div class="my-chips" id="drMyChips"></div>
+        </div>
+
+        <!-- Full 10-Player Scoreboard with Real Agent Avatars -->
+        <div class="card" style="padding:0;">
+          <div class="card-head" style="padding:12px 14px 8px;margin:0;border-bottom:1px solid var(--border);">
+            <span class="card-title">全体参赛者计分板</span>
+            <span class="card-sub" id="drPlayersCount">10 人</span>
+          </div>
+          <div class="table-wrap" id="drTableWrap">
+            <table>
+              <thead>
+                <tr><th>玩家</th><th>特工</th><th>队伍</th><th>K/D/A</th><th>KD</th><th>ADR</th><th>爆头率</th><th>表现分</th></tr>
+              </thead>
+              <tbody id="drRosterBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WeGame QR Login Modal -->
+  <div class="modal-backdrop" id="qrModal" onclick="if(event.target===this)closeQrModal()">
+    <div class="modal" style="text-align:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h2 style="margin:0;">扫码连接 WeGame</h2>
+        <button class="btn ghost xs" onclick="closeQrModal()">关闭</button>
+      </div>
+      <div class="seg" style="margin:6px auto 4px;">
+        <button class="active" id="qrTabWx" onclick="openQrModal('wechat')">微信扫码</button>
+        <button id="qrTabQq" onclick="openQrModal('qq')">QQ 扫码</button>
+      </div>
+      <div class="qr-box" id="qrBox"><span style="color:var(--muted);font-size:12px;">正在获取二维码…</span></div>
+      <div id="qrStatus" style="font-size:12.5px;color:var(--muted);min-height:20px;">请使用手机扫码确认登录</div>
+      <div style="margin-top:14px;display:flex;justify-content:center;gap:8px;">
+        <button class="btn secondary sm" onclick="openQrModal(qrKind)">刷新二维码</button>
+        <button class="btn ghost sm" onclick="closeQrModal()">取消</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Manual Entry Modal -->
+  <div class="modal-backdrop" id="manualModal" onclick="if(event.target===this)closeManualModal()">
+    <div class="modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <h2>录入本局战绩</h2>
+        <button class="btn ghost xs" onclick="closeManualModal()">关闭</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>特工</label><select class="select" id="mfAgent"></select></div>
+        <div class="field"><label>地图</label><input class="input" id="mfMap" placeholder="如 隐世修所 / 莲华古城" /></div>
+        <div class="field"><label>模式</label><select class="select" id="mfMode"><option>竞技</option><option>普通</option><option>极速</option><option>死斗</option></select></div>
+        <div class="field"><label>结果</label><select class="select" id="mfResult"><option value="胜利">胜利</option><option value="失败">失败</option><option value="">无胜负</option></select></div>
+        <div class="field"><label>击杀 K *</label><input class="input" id="mfK" type="number" min="0" value="18" /></div>
+        <div class="field"><label>死亡 D *</label><input class="input" id="mfD" type="number" min="0" value="14" /></div>
+        <div class="field"><label>助攻 A</label><input class="input" id="mfA" type="number" min="0" value="5" /></div>
+        <div class="field"><label>爆头率 (%)</label><input class="input" id="mfHs" type="number" step="0.1" placeholder="28.5" /></div>
+        <div class="field"><label>回合伤害 ADR</label><input class="input" id="mfAdr" type="number" placeholder="165" /></div>
+        <div class="field"><label>表现分 (0-500)</label><input class="input" id="mfScore" type="number" placeholder="320" /></div>
+        <div class="field"><label>首杀</label><input class="input" id="mfFb" type="number" placeholder="2" /></div>
+        <div class="field"><label>首死</label><input class="input" id="mfFd" type="number" placeholder="1" /></div>
+      </div>
+      <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn ghost sm" onclick="closeManualModal()">取消</button>
+        <button class="btn primary sm" onclick="submitManualStat()">保存本局</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic Input / Confirm Modal -->
+  <div class="modal-backdrop" id="dialogModal" onclick="if(event.target===this)closeDialog(null)">
+    <div class="modal" style="width:390px;">
+      <h2 id="dlgTitle">确认</h2>
+      <p id="dlgMsg" style="font-size:12.5px;color:var(--muted);margin:6px 0 12px;"></p>
+      <input class="input" id="dlgInput" style="width:100%;display:none;margin-bottom:14px;" />
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button class="btn ghost sm" onclick="closeDialog(null)">取消</button>
+        <button class="btn primary sm" id="dlgOkBtn" onclick="confirmDialog()">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

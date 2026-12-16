@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "VAL Clip Studio Dark Frame",
+  "version": "1.0",
+  "theme": {
+    "colors": {
+      "frame": [11, 16, 24],
+      "frame_inactive": [11, 16, 24],
+      "frame_incognito": [11, 16, 24],
+      "toolbar": [11, 16, 24],
+      "tab_text": [241, 245, 249],
+      "tab_background_text": [241, 245, 249],
+      "bookmark_text": [241, 245, 249],
+      "ntp_background": [9, 13, 20]
+    }
+  }
+}
