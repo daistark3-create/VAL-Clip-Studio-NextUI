@@ -17,12 +17,15 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
+import urllib.request
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape as _xml_escape
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 if BASE not in sys.path:
@@ -83,7 +86,11 @@ TDM_MAP_IDS = {
 }
 
 
-def next_autostart_enabled():
+AUTOSTART_TASK_NAME = "VALClipStudioNextUI_Autostart"
+_AUTOSTART_CACHE = {"ts": 0.0, "enabled": False, "admin": False}
+
+
+def _reg_autostart_exists() -> bool:
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
@@ -93,18 +100,179 @@ def next_autostart_enabled():
         return False
 
 
-def set_next_autostart(enable):
-    import winreg
-    bat = os.path.join(BASE, "启动NextUI.bat")
-    cmd = f'"{bat}"'
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
-        if enable:
-            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, cmd)
-        else:
+def _remove_reg_autostart():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
             try:
                 winreg.DeleteValue(k, RUN_NAME)
             except FileNotFoundError:
                 pass
+    except OSError:
+        pass
+
+
+def _task_autostart_exists() -> bool:
+    try:
+        r = subprocess.run(
+            ["schtasks", "/Query", "/TN", AUTOSTART_TASK_NAME],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=4,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _delete_task_autostart() -> bool:
+    try:
+        r = subprocess.run(
+            ["schtasks", "/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=6,
+        )
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def _create_admin_autostart_task() -> tuple[bool, str]:
+    """创建 Windows 最高权限登录计划任务（开机自动管理员静默进托盘，免弹 UAC）。"""
+    py_exe = os.path.join(BASE, "python", "pythonw.exe")
+    if not os.path.isfile(py_exe):
+        py_exe = sys.executable
+    script = os.path.join(BASE, "next_app.py")
+    args = f'"{script}" --tray'
+    dom = os.environ.get("USERDOMAIN") or os.environ.get("COMPUTERNAME") or ""
+    usr = os.environ.get("USERNAME") or ""
+    user_id = f"{dom}\\{usr}" if dom and usr else usr
+    uid_xml = f"<UserId>{_xml_escape(user_id)}</UserId>" if user_id else ""
+    xml_text = f"""<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Description>VAL Clip Studio NextUI 最高权限开机自启（静默托盘，免 UAC）</Description>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      {uid_xml}
+      <Delay>PT3S</Delay>
+    </LogonTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      {uid_xml}
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>false</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>{_xml_escape(py_exe)}</Command>
+      <Arguments>{_xml_escape(args)}</Arguments>
+      <WorkingDirectory>{_xml_escape(BASE)}</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"""
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix="vcs_autostart_", suffix=".xml")
+        os.close(fd)
+        with open(tmp_path, "w", encoding="utf-16") as f:
+            f.write(xml_text)
+        r = subprocess.run(
+            ["schtasks", "/Create", "/TN", AUTOSTART_TASK_NAME, "/XML", tmp_path, "/F"],
+            capture_output=True,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=10,
+        )
+        if r.returncode == 0:
+            return True, ""
+        err = (r.stderr or r.stdout or b"").decode("gbk", errors="ignore").strip()
+        return False, err or f"schtasks 退出码 {r.returncode}"
+    except Exception as exc:
+        return False, str(exc)
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
+def get_next_autostart_status(force: bool = False) -> tuple[bool, bool]:
+    """返回 (enabled, is_admin_task)，带 15 秒缓存避免轮询频繁拉起 schtasks。"""
+    now = time.monotonic()
+    if not force and (now - _AUTOSTART_CACHE["ts"]) < 15.0:
+        return _AUTOSTART_CACHE["enabled"], _AUTOSTART_CACHE["admin"]
+    task_ok = _task_autostart_exists()
+    reg_ok = _reg_autostart_exists()
+    enabled = bool(task_ok or reg_ok)
+    admin_task = bool(task_ok)
+    _AUTOSTART_CACHE.update({"ts": now, "enabled": enabled, "admin": admin_task})
+    return enabled, admin_task
+
+
+def next_autostart_enabled():
+    enabled, _ = get_next_autostart_status()
+    return enabled
+
+
+def set_next_autostart(enable):
+    import winreg
+    if enable:
+        if is_admin():
+            ok, err = _create_admin_autostart_task()
+            if ok:
+                _remove_reg_autostart()
+                get_next_autostart_status(force=True)
+                return {"enabled": True, "admin": True}
+            raise RuntimeError(f"创建最高权限计划任务失败：{err}")
+        # 普通权限下无法直接创建 HighestAvailable 计划任务，回退注册表并等待提权后自动迁移
+        bat = os.path.join(BASE, "启动NextUI.bat")
+        cmd = f'"{bat}"'
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.SetValueEx(k, RUN_NAME, 0, winreg.REG_SZ, cmd)
+        get_next_autostart_status(force=True)
+        return {"enabled": True, "admin": False}
+    else:
+        _remove_reg_autostart()
+        if _task_autostart_exists():
+            if not _delete_task_autostart() and not is_admin():
+                raise RuntimeError("关闭最高权限开机自启需要先「以管理员重启」后再关闭")
+        get_next_autostart_status(force=True)
+        return {"enabled": False, "admin": False}
+
+
+def migrate_autostart_to_admin_if_needed() -> bool:
+    """当以管理员身份启动且存在旧版普通权限注册表自启项时，自动无感升级为最高权限计划任务。"""
+    if not is_admin():
+        return False
+    if _reg_autostart_exists():
+        ok, _ = _create_admin_autostart_task()
+        if ok:
+            _remove_reg_autostart()
+            get_next_autostart_status(force=True)
+            return True
+    return False
 
 
 def _safe_filename(name: str) -> str:
@@ -406,6 +574,8 @@ class StudioBackend:
             if is_admin()
             else "Next-UI 后端服务已启动（普通权限模式：若在无畏契约内按热键无反应，请点击「以管理员重启」）"
         )
+        if migrate_autostart_to_admin_if_needed():
+            self.log("已自动将旧版开机自启升级为「最高权限计划任务」（重启电脑自动管理员静默运行，免弹 UAC）")
         if start_obs_bg:
             threading.Thread(target=self._boot_obs, daemon=True).start()
         if start_hotkeys:
@@ -656,7 +826,8 @@ class StudioBackend:
                 "obs_ready": obs_control._port_open(),
                 "has_nvenc": obs_control.has_nvenc(),
                 "game_running": self.game_running,
-                "autostart": next_autostart_enabled(),
+                "autostart": get_next_autostart_status()[0],
+                "autostart_admin": get_next_autostart_status()[1],
                 "wegame_logged_in": bool(cred and cred.get("tgp_ticket")),
                 "wegame_id": str(cred.get("tgp_id", "")) if cred else "",
                 "sync_busy": self.sync_busy,
@@ -1530,9 +1701,20 @@ def make_handler(backend: StudioBackend):
                 return self._send_json(backend.save_player_name(body.get("player_name", "")))
             if p == "/api/autostart":
                 try:
-                    set_next_autostart(bool(body.get("enabled")))
-                    backend.log(f"已{'开启' if body.get('enabled') else '关闭'} Next-UI 开机自启")
-                    return {"ok": True} and self._send_json({"ok": True, "autostart": next_autostart_enabled()})
+                    enabled = bool(body.get("enabled"))
+                    res_as = set_next_autostart(enabled)
+                    if enabled:
+                        if res_as.get("admin"):
+                            backend.log("已开启 Next-UI 最高权限开机自启（计划任务，重启自动管理员运行且免弹 UAC）")
+                        else:
+                            backend.log("已开启普通权限开机自启（点击「以管理员重启」后将自动升级为最高权限计划任务）")
+                    else:
+                        backend.log("已关闭 Next-UI 开机自启")
+                    return self._send_json({
+                        "ok": True,
+                        "autostart": res_as["enabled"],
+                        "autostart_admin": res_as["admin"],
+                    })
                 except Exception as exc:
                     return self._send_json({"ok": False, "error": str(exc)}, 500)
             if p == "/api/record/toggle":
@@ -1789,17 +1971,48 @@ def main():
     if _mutex is None:
         _mutex = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ValorantClipStudioNextUIInstance")
         if not server_only and ctypes.windll.kernel32.GetLastError() == 183:
-            try:
-                hwnd = ctypes.windll.user32.FindWindowW(TRAY_CLASS_NAME, None)
-                if hwnd:
-                    ctypes.windll.user32.PostMessageW(hwnd, tray.WM_TRAY_SHOW, 0, 0)
-                else:
-                    app_hwnd = _find_app_window()
-                    if app_hwnd:
-                        _focus_app_window(app_hwnd)
-            except Exception:
-                pass
-            sys.exit(0)
+            # 如果当前是管理员启动，且旧后台实例是普通权限（且未在录制中），自动优雅接管升级为管理员实例
+            took_over = False
+            if is_admin():
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port_arg}/api/state", timeout=0.8) as resp:
+                        old_st = json.loads(resp.read().decode("utf-8"))
+                    if not old_st.get("is_admin") and not old_st.get("recording"):
+                        ctypes.windll.kernel32.CloseHandle(_mutex)
+                        _mutex = None
+                        req = urllib.request.Request(
+                            f"http://127.0.0.1:{port_arg}/api/app/quit",
+                            data=b"{}",
+                            headers={"Content-Type": "application/json"},
+                            method="POST",
+                        )
+                        try:
+                            urllib.request.urlopen(req, timeout=1.2).read()
+                        except Exception:
+                            pass
+                        deadline = time.time() + 5.0
+                        while time.time() < deadline:
+                            m = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\ValorantClipStudioNextUIInstance")
+                            if ctypes.windll.kernel32.GetLastError() != 183:
+                                _mutex = m
+                                took_over = True
+                                break
+                            ctypes.windll.kernel32.CloseHandle(m)
+                            time.sleep(0.15)
+                except Exception:
+                    pass
+            if not took_over:
+                try:
+                    hwnd = ctypes.windll.user32.FindWindowW(TRAY_CLASS_NAME, None)
+                    if hwnd:
+                        ctypes.windll.user32.PostMessageW(hwnd, tray.WM_TRAY_SHOW, 0, 0)
+                    else:
+                        app_hwnd = _find_app_window()
+                        if app_hwnd:
+                            _focus_app_window(app_hwnd)
+                except Exception:
+                    pass
+                sys.exit(0)
 
     port = _pick_port(port_arg)
     backend = StudioBackend(start_obs_bg=not no_obs, start_hotkeys=not server_only)

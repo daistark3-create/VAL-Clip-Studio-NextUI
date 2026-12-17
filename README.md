@@ -11,7 +11,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D4?style=flat-square" alt="Windows" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square" alt="Python" />
-  <img src="https://img.shields.io/badge/Version-v1.2.17-E63946?style=flat-square" alt="Version" />
+  <img src="https://img.shields.io/badge/Version-v1.2.18-E63946?style=flat-square" alt="Version" />
   <img src="https://img.shields.io/badge/License-MIT-22C55E?style=flat-square" alt="MIT License" />
 </p>
 

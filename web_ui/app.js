@@ -268,6 +268,16 @@ function applyState(st) {
   document.getElementById("swAutoRec").classList.toggle("on", !!st.config.auto_record);
   document.getElementById("swAutoKill").classList.toggle("on", !!st.config.auto_killfeed);
   document.getElementById("swAutostart").classList.toggle("on", !!st.autostart);
+  const asDesc = document.getElementById("autostartDesc");
+  if (asDesc) {
+    if (st.autostart && st.autostart_admin) {
+      asDesc.textContent = "已启用：开机最高权限静默进托盘（免弹 UAC，游戏内热键直接生效）";
+    } else if (st.autostart) {
+      asDesc.textContent = "当前为普通权限自启；点击上方「以管理员重启」后将自动升级为最高权限计划任务";
+    } else {
+      asDesc.textContent = "开启后将以最高权限计划任务随系统静默启动进托盘（免弹 UAC）";
+    }
+  }
   document.getElementById("swOverlay").classList.toggle("on", st.config.overlay_enabled !== false);
   const soundOn = st.config.sound_cue_enabled !== false;
   const swSoundCue = document.getElementById("swSoundCue");
@@ -490,7 +500,17 @@ async function toggleAutostart() {
   try {
     const res = await api("/api/autostart", "POST", { enabled: next });
     if (res.ok) {
-      toast(next ? "已开启 Next-UI 开机自启" : "已关闭开机自启");
+      if (stateData) {
+        stateData.autostart = !!res.autostart;
+        stateData.autostart_admin = !!res.autostart_admin;
+      }
+      if (next) {
+        toast(res.autostart_admin
+          ? "已开启最高权限开机自启（重启自动管理员运行，免弹 UAC）"
+          : "已开启开机自启（以管理员重启后将自动升级为最高权限计划任务）");
+      } else {
+        toast("已关闭开机自启");
+      }
     } else {
       if (swEl) swEl.classList.toggle("on", cur);
       if (stateData) stateData.autostart = cur;
