@@ -326,7 +326,7 @@
             </div>
             <div class="actions">
               <button class="btn ghost sm" onclick="loadVideos()">刷新列表</button>
-              <button class="btn ghost sm" onclick="openSelectedFolder()">打开所在文件夹</button>
+              <button class="btn ghost sm" id="btnOpenFolder" onclick="openSelectedFolder()">打开所在文件夹</button>
               <button class="btn secondary sm" onclick="openSelectedSystem()">系统播放器打开</button>
               <button class="btn ghost sm danger" onclick="confirmDeleteVideo()">删除录像</button>
             </div>
@@ -409,8 +409,8 @@
                     <span class="mono" id="edInOut" style="font-size:11px;color:var(--muted);"></span>
                     <button class="btn ghost xs" onclick="renameSelectedSegment()">重命名</button>
                     <button class="btn ghost xs danger" onclick="deleteSelectedSegment()">删除片段</button>
-                    <button class="btn secondary sm" onclick="exportSelected()">导出选中</button>
-                    <button class="btn primary sm" onclick="exportAllSegments()">全部导出</button>
+                    <button class="btn secondary sm" id="btnExportSelected" onclick="exportSelected()">导出完整副本</button>
+                    <button class="btn primary sm" id="btnExportAll" onclick="exportAllSegments()">全部导出</button>
                   </div>
                 </div>
               </div>

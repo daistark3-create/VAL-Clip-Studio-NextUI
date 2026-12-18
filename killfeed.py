@@ -90,6 +90,8 @@ class Monitor(threading.Thread):
         self._kills = []              # 自己的击杀时间戳
         self._burst_done = 0.0        # 已上报过爆发的最后一个击杀时间
         self._black_warned = False
+        self._prev_thumb = None
+        self._last_ocr_ts = 0.0
 
     def stop(self):
         self._stop_ev.set()
@@ -117,6 +119,15 @@ class Monitor(threading.Thread):
                 self._black_warned = True
                 self.log("⚠ 截图几乎是全黑的：独占全屏模式下无法截屏，请改用「无边框窗口化」")
             return []
+        # 画面几乎无变化时跳过重复 OCR，显著降低后台录制时的 CPU 占用（最多间隔 6s 强制复检一次）
+        now_m = time.monotonic()
+        thumb = cv2.resize(cv2.cvtColor(img, cv2.COLOR_BGR2GRAY), (64, 24), interpolation=cv2.INTER_AREA)
+        if self._prev_thumb is not None and (now_m - self._last_ocr_ts) < 6.0:
+            diff = float(np.abs(thumb.astype(np.int16) - self._prev_thumb.astype(np.int16)).mean())
+            if diff < 1.2:
+                return []
+        self._prev_thumb = thumb
+        self._last_ocr_ts = now_m
         if UPSCALE != 1:
             img = cv2.resize(img, None, fx=UPSCALE, fy=UPSCALE, interpolation=cv2.INTER_CUBIC)
         return parse_feed(ocr_engine.read_boxes(img))

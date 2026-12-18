@@ -73,6 +73,9 @@ agent_icons.BASE = BASE
 agent_icons.ICON_DIR = os.path.join(BASE, "assets", "agents")
 
 CREATE_NO_WINDOW = 0x08000000
+BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+MEDIA_OPEN_RANGE_MAX = 4 * 1024 * 1024  # 4 MB：限制开放 Range 单次推送，避免拖拽/加载 10GB+ 视频撑爆线程与磁盘 IO
+MEDIA_SOCKET_TIMEOUT = 15.0
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_NAME = "ValorantClipStudioNextUI"
 
@@ -87,7 +90,8 @@ TDM_MAP_IDS = {
 
 
 AUTOSTART_TASK_NAME = "VALClipStudioNextUI_Autostart"
-_AUTOSTART_CACHE = {"ts": 0.0, "enabled": False, "admin": False}
+_AUTOSTART_CACHE = {"ts": 0.0, "enabled": False, "admin": False, "refreshing": False}
+_AUTOSTART_LOCK = threading.Lock()
 
 
 def _reg_autostart_exists() -> bool:
@@ -218,17 +222,33 @@ def _create_admin_autostart_task() -> tuple[bool, str]:
                 pass
 
 
-def get_next_autostart_status(force: bool = False) -> tuple[bool, bool]:
-    """返回 (enabled, is_admin_task)，带 15 秒缓存避免轮询频繁拉起 schtasks。"""
-    now = time.monotonic()
-    if not force and (now - _AUTOSTART_CACHE["ts"]) < 15.0:
-        return _AUTOSTART_CACHE["enabled"], _AUTOSTART_CACHE["admin"]
+def _refresh_autostart_cache_sync() -> tuple[bool, bool]:
     task_ok = _task_autostart_exists()
     reg_ok = _reg_autostart_exists()
     enabled = bool(task_ok or reg_ok)
     admin_task = bool(task_ok)
-    _AUTOSTART_CACHE.update({"ts": now, "enabled": enabled, "admin": admin_task})
+    now = time.monotonic()
+    with _AUTOSTART_LOCK:
+        _AUTOSTART_CACHE.update({"ts": now, "enabled": enabled, "admin": admin_task, "refreshing": False})
     return enabled, admin_task
+
+
+def get_next_autostart_status(force: bool = False, non_blocking: bool = False) -> tuple[bool, bool]:
+    """返回 (enabled, is_admin_task)，带 30 秒缓存；non_blocking=True 时绝不在请求线程里同步拉起 schtasks。"""
+    now = time.monotonic()
+    with _AUTOSTART_LOCK:
+        ts = _AUTOSTART_CACHE["ts"]
+        enabled = _AUTOSTART_CACHE["enabled"]
+        admin_task = _AUTOSTART_CACHE["admin"]
+        fresh = (ts > 0.0) and ((now - ts) < 30.0)
+        if not force and fresh:
+            return enabled, admin_task
+        if non_blocking and not force:
+            if not _AUTOSTART_CACHE["refreshing"]:
+                _AUTOSTART_CACHE["refreshing"] = True
+                threading.Thread(target=_refresh_autostart_cache_sync, daemon=True).start()
+            return enabled, admin_task
+    return _refresh_autostart_cache_sync()
 
 
 def next_autostart_enabled():
@@ -535,6 +555,14 @@ class StudioBackend:
         self.sync_busy = False
         self._rec_busy = False
         self._last_rec_hotkey_ts = 0.0
+        self._export_lock = threading.Lock()
+        self._obs_ready = False
+        self._obs_ready_ts = 0.0
+        self._videos_count = 0
+        self._videos_count_ts = 0.0
+        self._dur_cache = {}
+        self._cred_cache = {"sig": None, "cred": None}
+        self._agents_cache = agent_icons.available()
         self.logs = []
         self.qr_sessions = {}
         self._stop_ev = threading.Event()
@@ -576,6 +604,7 @@ class StudioBackend:
         )
         if migrate_autostart_to_admin_if_needed():
             self.log("已自动将旧版开机自启升级为「最高权限计划任务」（重启电脑自动管理员静默运行，免弹 UAC）")
+        threading.Thread(target=_refresh_autostart_cache_sync, daemon=True).start()
         if start_obs_bg:
             threading.Thread(target=self._boot_obs, daemon=True).start()
         if start_hotkeys:
@@ -666,11 +695,15 @@ class StudioBackend:
     def _boot_obs(self):
         if obs_control.available():
             ok = obs_control.start_obs()
+            self._obs_ready = bool(ok)
+            self._obs_ready_ts = time.monotonic()
             if ok:
                 self.log("便携版 OBS 33.0.0 已在后台静默就绪")
             else:
                 self.log("⚠ 便携版 OBS 启动未就绪，录制时将自动重试或回退内置 ffmpeg")
         else:
+            self._obs_ready = False
+            self._obs_ready_ts = time.monotonic()
             self.log("未检测到便携版 OBS，录制将使用内置 ffmpeg 路径")
 
     def _watch_game(self):
@@ -734,9 +767,12 @@ class StudioBackend:
     def _watch_obs(self):
         while not self._stop_ev.is_set():
             try:
-                if getattr(self.recorder, "backend", "") == "obs" and self.recorder.running:
+                is_obs_rec = getattr(self.recorder, "backend", "") == "obs" and self.recorder.running
+                if is_obs_rec:
                     if time.time() - getattr(self.recorder, "_obs_started", 0) > 3.5:
                         st = obs_control.record_state()
+                        self._obs_ready = st is not None
+                        self._obs_ready_ts = time.monotonic()
                         if st is True:
                             self._obs_fail = 0
                         else:
@@ -745,6 +781,7 @@ class StudioBackend:
                                 self._obs_fail = 0
                                 meta = self.recorder._stop_with_obs()
                                 self._stop_kill_monitor()
+                                self._videos_count_ts = 0.0
                                 if meta:
                                     self.log(f"⚠ OBS 录制中断，已保存：{meta['video']}")
                                     self._show_overlay("stop", "关闭录制", f"OBS 录制中断 · 已保存 {vcs.fmt_time(meta['duration'])}")
@@ -753,6 +790,10 @@ class StudioBackend:
                                     self._show_overlay("stop", "关闭录制", "OBS 录制已中断")
                 else:
                     self._obs_fail = 0
+                    # 待机时每 5 秒轻检一次 OBS 端口即可，避免高频 TCP 探测惊动 OBS
+                    if obs_control.available() and (time.monotonic() - self._obs_ready_ts >= 5.0):
+                        self._obs_ready = obs_control._port_open()
+                        self._obs_ready_ts = time.monotonic()
             except Exception:
                 pass
             self._stop_ev.wait(2.5)
@@ -790,8 +831,39 @@ class StudioBackend:
                 pass
             self.kill_monitor = None
 
+    def _load_cred_cached(self):
+        try:
+            st = os.stat(AUTH_PATH)
+            sig = (int(st.st_size), int(st.st_mtime_ns))
+        except OSError:
+            sig = None
+        if sig == self._cred_cache["sig"]:
+            return self._cred_cache["cred"]
+        cred = wegame_client.load_credential() if sig is not None else None
+        self._cred_cache = {"sig": sig, "cred": cred}
+        return cred
+
+    def _get_videos_count_cached(self):
+        now = time.monotonic()
+        if (now - self._videos_count_ts) < 4.0:
+            return self._videos_count
+        try:
+            cnt = len([
+                f for f in os.listdir(VIDEO_DIR)
+                if f.lower().endswith(".mp4") and not f.startswith("OBS_录制中")
+            ]) if os.path.isdir(VIDEO_DIR) else 0
+        except OSError:
+            cnt = self._videos_count
+        self._videos_count = cnt
+        self._videos_count_ts = now
+        return cnt
+
     # ---- API Operations ----
     def get_state(self):
+        # 绝不在持有 self.lock 时拉起 schtasks 或做 TCP 探测，彻底消除轮询卡顿
+        as_enabled, as_admin = get_next_autostart_status(non_blocking=True)
+        cred = self._load_cred_cached()
+        vcount = self._get_videos_count_cached()
         with self.lock:
             running = self.recorder.running
             dur = round(self.recorder.elapsed(), 1) if running else 0.0
@@ -815,7 +887,6 @@ class StudioBackend:
                             size_mb = round(cands[0][1] / 1048576, 1)
                     except Exception:
                         pass
-            cred = wegame_client.load_credential()
             return {
                 "recording": running,
                 "backend": backend_name,
@@ -823,11 +894,11 @@ class StudioBackend:
                 "markers": list(self.recorder.markers) if running else [],
                 "size_mb": size_mb,
                 "obs_available": obs_control.available(),
-                "obs_ready": obs_control._port_open(),
+                "obs_ready": bool(self._obs_ready),
                 "has_nvenc": obs_control.has_nvenc(),
                 "game_running": self.game_running,
-                "autostart": get_next_autostart_status()[0],
-                "autostart_admin": get_next_autostart_status()[1],
+                "autostart": as_enabled,
+                "autostart_admin": as_admin,
                 "wegame_logged_in": bool(cred and cred.get("tgp_ticket")),
                 "wegame_id": str(cred.get("tgp_id", "")) if cred else "",
                 "sync_busy": self.sync_busy,
@@ -836,9 +907,9 @@ class StudioBackend:
                 "resolutions": [{"index": i, "label": r[0], "w": r[1], "h": r[2]} for i, r in enumerate(vcs.RESOLUTIONS)],
                 "fps_choices": vcs.FPS_CHOICES,
                 "audio_modes": [{"label": lbl, "value": val} for lbl, val in vcs.AUDIO_MODES],
-                "agents": agent_icons.available(),
+                "agents": list(self._agents_cache),
                 "stats_count": len(self.stats),
-                "videos_count": len([f for f in os.listdir(VIDEO_DIR) if f.lower().endswith(".mp4")]) if os.path.isdir(VIDEO_DIR) else 0,
+                "videos_count": vcount,
                 "rec_busy": self._rec_busy,
                 "app_version": self.update_state.get("version", "1.2.16"),
                 "is_admin": is_admin(),
@@ -985,6 +1056,7 @@ class StudioBackend:
             if was_running:
                 meta = self.recorder.stop()
                 self._stop_kill_monitor()
+                self._videos_count_ts = 0.0
                 if meta:
                     self.log(f"已保存：{meta['video']} · 时长 {vcs.fmt_time(meta['duration'])} · 打点 {len(meta['markers'])} 个")
                     self._show_overlay("stop", "关闭录制", f"已保存 · 时长 {vcs.fmt_time(meta['duration'])}")
@@ -995,6 +1067,8 @@ class StudioBackend:
             ok, info = self.recorder.start(cfg_snap)
             if ok:
                 if getattr(self.recorder, "backend", "ffmpeg") == "obs":
+                    self._obs_ready = True
+                    self._obs_ready_ts = time.monotonic()
                     self.log("开始录制 → OBS（停止后自动生成并归档文件）")
                     if getattr(self.recorder, "_obs_nvenc_fallback", False):
                         self.log("⚠ 未检测到 NVIDIA NVENC，已自动切换为 x264 编码")
@@ -1020,12 +1094,57 @@ class StudioBackend:
             return {"ok": True, "time": round(t, 2), "count": len(self.recorder.markers)}
 
     # ---- Videos & Clipping ----
+    def _clip_candidate_name(self, video_filename: str, seg: dict, seg_index: int) -> str:
+        base = os.path.splitext(video_filename)[0]
+        tag = f"片段{seg_index + 1}"
+        safe = re.sub(r'[\\/:*?"<>|]', "_", (str(seg.get("name") or "") or tag).strip()) or tag
+        return f"{base}_{safe}.mp4"
+
+    def _resolve_exported_clip_path(self, video_filename: str, seg: dict, seg_index: int) -> str:
+        if not isinstance(seg, dict):
+            return ""
+        ef = _safe_filename(str(seg.get("exported_file") or ""))
+        if ef:
+            ep = os.path.join(CLIP_DIR, ef)
+            if os.path.isfile(ep):
+                return ep
+        cand = os.path.join(CLIP_DIR, self._clip_candidate_name(video_filename, seg, seg_index))
+        if os.path.isfile(cand):
+            return cand
+        return ""
+
+    def _enrich_segments(self, video_filename: str, segs: list) -> list:
+        out = []
+        for idx, s in enumerate(segs or []):
+            if not isinstance(s, dict):
+                continue
+            item = {
+                "start": s.get("start", 0),
+                "end": s.get("end", 0),
+                "name": s.get("name") or f"片段{idx + 1}",
+            }
+            cp = self._resolve_exported_clip_path(video_filename, s, idx)
+            item["exported"] = bool(cp)
+            item["exported_file"] = os.path.basename(cp) if cp else ""
+            out.append(item)
+        return out
+
+    def _write_segments_sidecar(self, video_path: str, segs: list):
+        cpath = video_path + ".clips.json"
+        tmp = cpath + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(segs, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, cpath)
+        fileutil.hide_sidecar(cpath)
+
     def list_videos(self):
         os.makedirs(VIDEO_DIR, exist_ok=True)
         files = sorted(
             [f for f in os.listdir(VIDEO_DIR) if f.lower().endswith(".mp4") and not f.startswith("OBS_录制中")],
             reverse=True,
         )
+        self._videos_count = len(files)
+        self._videos_count_ts = time.monotonic()
         out = []
         for fn in files:
             p = os.path.join(VIDEO_DIR, fn)
@@ -1033,17 +1152,28 @@ class StudioBackend:
             clips = vcs.load_json(p + ".clips.json", [])
             if not isinstance(clips, list):
                 clips = []
+            try:
+                st_f = os.stat(p)
+                size_bytes = int(st_f.st_size)
+                mtime_ns = int(st_f.st_mtime_ns)
+                mtime_s = st_f.st_mtime
+            except OSError:
+                size_bytes, mtime_ns, mtime_s = 0, 0, time.time()
             dur = float(meta.get("duration") or 0)
-            if dur <= 0:
-                dur = round(vcs.ffmpeg_duration(p), 2)
-            size_bytes = os.path.getsize(p) if os.path.exists(p) else 0
-            started = meta.get("started") or time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p)))
+            if dur <= 0 and size_bytes > 0:
+                ck = (fn, size_bytes, mtime_ns)
+                if ck in self._dur_cache:
+                    dur = self._dur_cache[ck]
+                else:
+                    dur = round(vcs.ffmpeg_duration(p), 2)
+                    self._dur_cache[ck] = dur
+            started = meta.get("started") or time.strftime("%Y-%m-%d %H:%M", time.localtime(mtime_s))
             out.append({
                 "name": fn,
                 "started": started,
                 "duration": dur,
                 "markers": meta.get("markers") or [],
-                "segments": clips,
+                "segments": self._enrich_segments(fn, clips),
                 "size_bytes": size_bytes,
                 "size_mb": round(size_bytes / 1048576, 1),
                 "url": "/media/" + urllib.parse.quote(fn),
@@ -1061,16 +1191,15 @@ class StudioBackend:
                 st = max(0.0, float(s.get("start", 0)))
                 en = max(st + 0.2, float(s.get("end", st + 1)))
                 nm = str(s.get("name") or "").strip() or f"片段{len(clean)+1}"
-                clean.append({"start": round(st, 2), "end": round(en, 2), "name": nm})
+                entry = {"start": round(st, 2), "end": round(en, 2), "name": nm}
+                ef = _safe_filename(str(s.get("exported_file") or ""))
+                if ef and os.path.isfile(os.path.join(CLIP_DIR, ef)):
+                    entry["exported_file"] = ef
+                clean.append(entry)
             except Exception:
                 continue
-        cpath = p + ".clips.json"
-        tmp = cpath + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(clean, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, cpath)
-        fileutil.hide_sidecar(cpath)
-        return {"ok": True, "segments": clean}
+        self._write_segments_sidecar(p, clean)
+        return {"ok": True, "segments": self._enrich_segments(fn, clean)}
 
     def export_video(self, filename: str, mode: str = "selected", seg_index=None):
         fn = _safe_filename(filename)
@@ -1079,15 +1208,18 @@ class StudioBackend:
             return {"ok": False, "error": "视频文件不存在"}
         if not os.path.exists(FFMPEG):
             return {"ok": False, "error": f"找不到 ffmpeg.exe（{FFMPEG}）"}
+        if not self._export_lock.acquire(blocking=False):
+            return {"ok": False, "error": "已有片段正在导出中，请等待当前导出完成"}
         os.makedirs(CLIP_DIR, exist_ok=True)
         base = os.path.splitext(fn)[0]
+        t_start = time.perf_counter()
 
         used_out_names = set()
+        ff_flags = CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS
 
-        def export_one(seg, tag):
+        def export_one(seg, tag, kf_list):
             start, end = float(seg["start"]), float(seg["end"])
-            kf = keyframes.keyframe_times(p)
-            ss = keyframes.snap(kf, start) if kf else start
+            ss = keyframes.snap(kf_list, start) if kf_list else start
             dur = max(0.5, end - ss)
             safe = re.sub(r'[\\/:*?"<>|]', "_", (seg.get("name") or tag).strip()) or tag
             cand_name = f"{base}_{safe}.mp4"
@@ -1098,38 +1230,100 @@ class StudioBackend:
             used_out_names.add(cand_name.lower())
             out = os.path.join(CLIP_DIR, cand_name)
             part = out + ".tmp.mp4"
-            subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-                            "-ss", f"{ss:.3f}", "-i", p,
-                            "-t", f"{dur:.3f}", "-c", "copy", part],
-                           timeout=300, check=True, creationflags=CREATE_NO_WINDOW)
-            os.replace(part, out)
-            return os.path.basename(out)
+            try:
+                subprocess.run(
+                    [
+                        FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                        "-ss", f"{ss:.3f}", "-i", p,
+                        "-t", f"{dur:.3f}",
+                        "-map", "0:v?", "-map", "0:a?", "-sn", "-dn",
+                        "-c", "copy", "-avoid_negative_ts", "make_zero",
+                        "-movflags", "+faststart",
+                        part,
+                    ],
+                    timeout=300,
+                    check=True,
+                    creationflags=ff_flags,
+                )
+                os.replace(part, out)
+                return os.path.basename(out)
+            finally:
+                if os.path.exists(part):
+                    try:
+                        os.remove(part)
+                    except OSError:
+                        pass
 
         try:
             if mode == "full":
                 out = os.path.join(CLIP_DIR, f"{base}_完整.mp4")
                 part = out + ".tmp.mp4"
-                subprocess.run([FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-                                "-i", p, "-c", "copy", part],
-                               timeout=600, check=True, creationflags=CREATE_NO_WINDOW)
-                os.replace(part, out)
-                self.log(f"已导出完整副本 → {os.path.basename(out)}")
-                return {"ok": True, "files": [os.path.basename(out)]}
+                try:
+                    subprocess.run(
+                        [
+                            FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
+                            "-i", p,
+                            "-map", "0:v?", "-map", "0:a?", "-sn", "-dn",
+                            "-c", "copy",
+                            part,
+                        ],
+                        timeout=600,
+                        check=True,
+                        creationflags=ff_flags,
+                    )
+                    os.replace(part, out)
+                finally:
+                    if os.path.exists(part):
+                        try:
+                            os.remove(part)
+                        except OSError:
+                            pass
+                elapsed_ms = int((time.perf_counter() - t_start) * 1000)
+                self.log(f"已导出完整副本 → {os.path.basename(out)}（用时 {elapsed_ms / 1000:.2f}s）")
+                return {"ok": True, "files": [os.path.basename(out)], "elapsed_ms": elapsed_ms}
+
             segs = vcs.load_json(p + ".clips.json", [])
+            if not isinstance(segs, list):
+                segs = []
+            # 仅解析一次 moov 关键帧表（毫秒级、数 MB 内存），批量导出零重复扫描
+            kf_list = keyframes.keyframe_times(p)
+
             if mode == "all":
                 if not segs:
                     return {"ok": False, "error": "该视频还没有自定义片段"}
-                done = [export_one(s, f"片段{i+1}") for i, s in enumerate(segs)]
-                self.log(f"已批量导出 {len(done)} 个片段到 剪辑\\ 目录")
-                return {"ok": True, "files": done}
+                done = []
+                for i, s in enumerate(segs):
+                    out_name = export_one(s, f"片段{i+1}", kf_list)
+                    s["exported_file"] = out_name
+                    done.append(out_name)
+                self._write_segments_sidecar(p, segs)
+                elapsed_ms = int((time.perf_counter() - t_start) * 1000)
+                self.log(f"已批量导出 {len(done)} 个片段到 剪辑\\ 目录（总用时 {elapsed_ms / 1000:.2f}s）")
+                return {
+                    "ok": True,
+                    "files": done,
+                    "segments": self._enrich_segments(fn, segs),
+                    "elapsed_ms": elapsed_ms,
+                }
+
             idx = int(seg_index)
             if idx < 0 or idx >= len(segs):
                 return {"ok": False, "error": "请先选中一个有效片段"}
-            out_name = export_one(segs[idx], f"片段{idx+1}")
-            self.log(f"已导出片段 → {out_name}")
-            return {"ok": True, "files": [out_name]}
+            out_name = export_one(segs[idx], f"片段{idx+1}", kf_list)
+            segs[idx]["exported_file"] = out_name
+            self._write_segments_sidecar(p, segs)
+            elapsed_ms = int((time.perf_counter() - t_start) * 1000)
+            self.log(f"已导出片段 → {out_name}（用时 {elapsed_ms / 1000:.2f}s）")
+            return {
+                "ok": True,
+                "files": [out_name],
+                "segments": self._enrich_segments(fn, segs),
+                "elapsed_ms": elapsed_ms,
+            }
         except Exception as exc:
             return {"ok": False, "error": f"导出失败：{exc}"}
+        finally:
+            self._export_lock.release()
 
     def delete_video(self, filename: str):
         fn = _safe_filename(filename)
@@ -1138,20 +1332,38 @@ class StudioBackend:
             return {"ok": False, "error": "文件不存在"}
         ok = vcs.recycle_files([p, p + ".json", p + ".clips.json"])
         if ok:
+            self._videos_count_ts = 0.0
             self.log(f"已移入回收站：{fn}")
             return {"ok": True}
         return {"ok": False, "error": "移入回收站失败"}
 
-    def open_folder(self, filename: str = ""):
+    def open_folder(self, filename: str = "", seg_index=None):
         fn = _safe_filename(filename)
         p = os.path.join(VIDEO_DIR, fn) if fn else VIDEO_DIR
         try:
+            # 选中了具体片段且该片段已导出 → 直接打开 剪辑\ 并定位到该片段文件
+            if fn and seg_index is not None:
+                try:
+                    idx = int(seg_index)
+                except (TypeError, ValueError):
+                    idx = -1
+                if idx >= 0 and os.path.isfile(p):
+                    segs = vcs.load_json(p + ".clips.json", [])
+                    if isinstance(segs, list) and 0 <= idx < len(segs):
+                        clip_path = self._resolve_exported_clip_path(fn, segs[idx], idx)
+                        if clip_path:
+                            subprocess.Popen(["explorer", "/select,", os.path.normpath(clip_path)])
+                            return {"ok": True, "target": "clip", "file": os.path.basename(clip_path)}
+                        # 未导出该片段 → 回退打开总录像所在文件夹
+                        subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
+                        return {"ok": True, "target": "video", "file": fn, "clip_not_exported": True}
+
             if fn and os.path.exists(p):
                 subprocess.Popen(["explorer", "/select,", os.path.normpath(p)])
-            else:
-                os.makedirs(VIDEO_DIR, exist_ok=True)
-                os.startfile(VIDEO_DIR)
-            return {"ok": True}
+                return {"ok": True, "target": "video", "file": fn}
+            os.makedirs(VIDEO_DIR, exist_ok=True)
+            os.startfile(VIDEO_DIR)
+            return {"ok": True, "target": "video", "file": ""}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
@@ -1574,16 +1786,21 @@ def make_handler(backend: StudioBackend):
             self.end_headers()
             self.wfile.write(data)
 
-        def _serve_media_range(self, path):
-            """支持 HTTP Byte-Range (206 Partial Content) 流式播放，原生 <video> 拖拽秒开且带声音。"""
+        def _serve_media_range(self, path, head_only=False):
+            """支持 HTTP Byte-Range (206 Partial Content) 流式播放，开放 Range 分块窗口限流防 10GB+ 文件撑爆线程与磁盘缓存。"""
             if not os.path.isfile(path):
                 self.send_error(404)
                 return
+            try:
+                self.connection.settimeout(MEDIA_SOCKET_TIMEOUT)
+            except Exception:
+                pass
             size = os.path.getsize(path)
             if size <= 0:
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
                 self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-store")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return
@@ -1597,6 +1814,9 @@ def make_handler(backend: StudioBackend):
                         start = int(m.group(1))
                         if m.group(2):
                             end = min(int(m.group(2)), size - 1)
+                        else:
+                            # 开放区间 Range: bytes=X- 限制单次窗口为 4MB，Edge 按需续拉，避免单线程狂读 13GB
+                            end = min(size - 1, start + MEDIA_OPEN_RANGE_MAX - 1)
                     else:
                         # Suffix byte range: bytes=-N
                         suffix = int(m.group(2))
@@ -1612,10 +1832,13 @@ def make_handler(backend: StudioBackend):
             self.send_response(status)
             self.send_header("Content-Type", "video/mp4")
             self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(length))
             if status == 206:
                 self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
             self.end_headers()
+            if head_only:
+                return
             with open(path, "rb") as f:
                 f.seek(start)
                 left = length
@@ -1625,9 +1848,17 @@ def make_handler(backend: StudioBackend):
                         break
                     try:
                         self.wfile.write(chunk)
-                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError, OSError):
                         break
                     left -= len(chunk)
+
+        def do_HEAD(self):
+            parsed = urllib.parse.urlparse(self.path)
+            p = parsed.path
+            if p.startswith("/media/"):
+                fn = _safe_filename(urllib.parse.unquote(p[len("/media/"):]))
+                return self._serve_media_range(os.path.join(VIDEO_DIR, fn), head_only=True)
+            self.send_error(404)
 
         def do_GET(self):
             parsed = urllib.parse.urlparse(self.path)
@@ -1728,7 +1959,7 @@ def make_handler(backend: StudioBackend):
             if p == "/api/videos/delete":
                 return self._send_json(backend.delete_video(body.get("name", "")))
             if p == "/api/videos/open-folder":
-                return self._send_json(backend.open_folder(body.get("name", "")))
+                return self._send_json(backend.open_folder(body.get("name", ""), body.get("seg_index")))
             if p == "/api/videos/open-system":
                 return self._send_json(backend.open_system(body.get("name", "")))
             if p == "/api/stats/manual":
@@ -2052,6 +2283,10 @@ def main():
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-background-mode",
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--disable-default-apps",
             "--disable-features=msImplicitSignIn,Windows11MicaTitlebar",
         ]
         if geom and geom.get("maximized"):

@@ -411,9 +411,14 @@ svg.ico {
 .clip-sub-item.active .clip-sub-ico { background: var(--accent); color: #fff; }
 .clip-sub-ico svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 2; }
 .clip-sub-body { min-width: 0; flex: 1; }
+.clip-sub-name-row { display: flex; align-items: center; gap: 5px; min-width: 0; }
 .clip-sub-name {
   display: block; font-size: 11.5px; font-weight: 600; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.clip-sub-exported {
+  flex-shrink: 0; padding: 1px 5px; border-radius: 4px; font-size: 9.5px; font-weight: 600;
+  background: var(--good-soft); color: var(--good); line-height: 1.35;
 }
 .clip-sub-item.active .clip-sub-name { color: var(--accent); }
 .clip-sub-time { display: block; font-size: 10px; color: var(--muted); margin-top: 1px; }

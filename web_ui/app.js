@@ -20,6 +20,8 @@ let activeSegIdx = -1; // -1 = 全部内容
 let markIn = null;
 let markOut = null;
 let lastVolume = 0.8;
+let exportBusy = false;
+let pollTimer = null;
 
 let statsRows = [];
 let tdmMapIds = new Set();
@@ -131,9 +133,13 @@ document.getElementById("themeBtn").onclick = () => {
 
 // ---- Navigation ----
 function switchPage(id) {
+  const prevPage = currentPage;
   currentPage = id || "rec";
   document.querySelectorAll(".nav-item[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === currentPage));
   document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + currentPage));
+  if (prevPage === "lib" && currentPage !== "lib") {
+    try { if (!videoEl.paused) videoEl.pause(); } catch {}
+  }
   if (currentPage === "lib") loadVideos();
   if (currentPage === "stats") loadStats();
   if (currentPage === "settings") loadUpdateStatus();
@@ -357,7 +363,15 @@ function applyState(st) {
 }
 
 let pollInFlight = false;
+function scheduleNextPoll() {
+  if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  if (document.hidden) return;
+  const interval = (stateData && stateData.recording) ? 1000 : 2200;
+  pollTimer = setTimeout(() => pollState(), interval);
+}
+
 async function pollState(force = false) {
+  if (document.hidden && !force) return;
   if (pollInFlight && !force) return;
   pollInFlight = true;
   const reqEpoch = stateEpoch;
@@ -369,8 +383,17 @@ async function pollState(force = false) {
   } catch {}
   finally {
     pollInFlight = false;
+    scheduleNextPoll();
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+  } else {
+    pollState(true);
+  }
+});
 
 async function saveConfig() {
   stateEpoch++;
@@ -531,7 +554,7 @@ async function toggleRecord() {
     const res = await api("/api/record/toggle", "POST");
     if (res.ok) {
       toast(res.recording ? "开始录制" : "录制已停止并保存");
-      if (!res.recording) loadVideos();
+      if (!res.recording && currentPage === "lib") loadVideos();
     } else {
       toast(res.error || "录制操作失败");
     }
@@ -930,12 +953,36 @@ async function loadVideos() {
     if (activeVideo) {
       const updated = videos.find(v => v.name === activeVideo.name);
       activeVideo = updated || (videos[0] || null);
+      if (!updated || !activeVideo || activeSegIdx >= (activeVideo.segments || []).length) {
+        activeSegIdx = -1;
+      }
     } else if (videos.length) {
       activeVideo = videos[0];
+      activeSegIdx = -1;
     }
     renderVideoList();
     syncEditorVideo();
   } catch {}
+}
+
+function updateEditorActionLabels() {
+  const btnExp = document.getElementById("btnExportSelected");
+  const btnFolder = document.getElementById("btnOpenFolder");
+  const seg = (activeVideo && activeSegIdx >= 0 && activeVideo.segments) ? activeVideo.segments[activeSegIdx] : null;
+  if (btnExp && !exportBusy) {
+    btnExp.textContent = seg ? "导出当前片段" : "导出完整副本";
+  }
+  if (btnFolder) {
+    if (seg && seg.exported) {
+      btnFolder.title = `打开剪辑文件夹并定位：${seg.exported_file || seg.name}`;
+    } else if (seg) {
+      btnFolder.title = "当前片段尚未导出，点击将打开总录像所在文件夹";
+    } else if (activeVideo) {
+      btnFolder.title = `打开总录像所在文件夹并定位：${activeVideo.name}`;
+    } else {
+      btnFolder.title = "打开录像文件夹";
+    }
+  }
 }
 
 function renderVideoList() {
@@ -999,7 +1046,10 @@ function renderVideoList() {
             <svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>
           </span>
           <div class="clip-sub-body">
-            <span class="clip-sub-name" title="${escHtml(s.name || `片段${idx + 1}`)}">${escHtml(s.name || `片段${idx + 1}`)}</span>
+            <div class="clip-sub-name-row">
+              <span class="clip-sub-name" title="${escHtml(s.name || `片段${idx + 1}`)}">${escHtml(s.name || `片段${idx + 1}`)}</span>
+              ${s.exported ? `<span class="clip-sub-exported" title="已导出至 剪辑\\${escHtml(s.exported_file || "")}">已导出</span>` : ""}
+            </div>
             <span class="clip-sub-time mono">${fmtTime(s.start)} – ${fmtTime(s.end)} · ${durSec}s</span>
           </div>
           <button class="clip-sub-del" title="删除此片段" type="button">×</button>`;
@@ -1018,6 +1068,7 @@ function renderVideoList() {
             renderTimeline();
           }
           renderVideoList();
+          updateEditorActionLabels();
         };
         row.querySelector(".clip-sub-del").onclick = e => {
           e.stopPropagation();
@@ -1055,6 +1106,7 @@ function syncEditorVideo(forceReload = false) {
   }
   renderSegments();
   renderTimeline();
+  updateEditorActionLabels();
 }
 
 function togglePlay() {
@@ -1066,13 +1118,14 @@ function togglePlay() {
 videoEl.addEventListener("play", () => { document.getElementById("btnPlay").textContent = "⏸ 暂停"; });
 videoEl.addEventListener("pause", () => { document.getElementById("btnPlay").textContent = "▶ 播放"; });
 videoEl.addEventListener("timeupdate", () => {
+  if (tlDragging) return;
   if (activeSegIdx >= 0 && activeVideo && activeVideo.segments[activeSegIdx]) {
     const seg = activeVideo.segments[activeSegIdx];
     if (!videoEl.paused && videoEl.currentTime >= seg.end) {
       videoEl.pause();
     }
   }
-  renderTimeline();
+  renderTimelinePlayhead();
 });
 videoEl.addEventListener("loadedmetadata", () => {
   if (activeVideo && (!activeVideo.duration || activeVideo.duration <= 0)) {
@@ -1089,7 +1142,7 @@ function stepVideo(delta) {
   if (!activeVideo) return;
   const dur = currentDuration();
   videoEl.currentTime = Math.max(0, Math.min(dur, (videoEl.currentTime || 0) + delta));
-  renderTimeline();
+  renderTimelinePlayhead();
 }
 
 function jumpMarker(dir) {
@@ -1099,7 +1152,7 @@ function jumpMarker(dir) {
   const target = dir < 0 ? ms.filter(t => t < cur - 1).pop() : ms.find(t => t > cur + 1);
   if (target === undefined) { toast(dir < 0 ? "前面没有更多打点" : "后面没有更多打点"); return; }
   videoEl.currentTime = target;
-  renderTimeline();
+  renderTimelinePlayhead();
 }
 
 function markInOut(which) {
@@ -1115,7 +1168,7 @@ function jumpToMark(which) {
   const t = which === "in" ? markIn : markOut;
   if (t === null || t === undefined) return;
   videoEl.currentTime = t;
-  renderTimeline();
+  renderTimelinePlayhead();
 }
 
 function nextSegmentDefaultName(existing) {
@@ -1143,6 +1196,7 @@ async function addSegment() {
     renderVideoList();
     renderSegments();
     renderTimeline();
+    updateEditorActionLabels();
     toast(`已添加「${segName}」至左侧列表与进度条`);
   }
 }
@@ -1171,6 +1225,7 @@ function selectSegment(idx) {
   renderVideoList();
   renderSegments();
   renderTimeline();
+  updateEditorActionLabels();
 }
 
 async function renameSelectedSegment() {
@@ -1215,6 +1270,7 @@ async function deleteSegmentByIndex(targetVideo, idx) {
     renderVideoList();
     renderSegments();
     renderTimeline();
+    updateEditorActionLabels();
     toast(`已删除片段「${cur.name}」`);
   } else {
     toast(res.error || "删除片段失败");
@@ -1233,23 +1289,70 @@ function flashExportDone() {
   setTimeout(() => b.classList.remove("show"), 1800);
 }
 
+function setExportButtonsBusy(busy, label = "导出中…") {
+  exportBusy = !!busy;
+  const b1 = document.getElementById("btnExportSelected");
+  const b2 = document.getElementById("btnExportAll");
+  if (b1) b1.disabled = exportBusy;
+  if (b2) b2.disabled = exportBusy;
+  if (exportBusy) {
+    if (b1 && label) b1.textContent = label;
+  } else {
+    updateEditorActionLabels();
+  }
+}
+
 async function exportSelected() {
   if (!activeVideo) { toast("请先选择录像"); return; }
+  if (exportBusy) { toast("正在导出中，请稍候…"); return; }
+  const targetVideo = activeVideo;
   const payload = activeSegIdx < 0
-    ? { name: activeVideo.name, mode: "full" }
-    : { name: activeVideo.name, mode: "selected", index: activeSegIdx };
-  toast("正在按关键帧无损导出…");
-  const res = await api("/api/videos/export", "POST", payload);
-  if (res.ok) { flashExportDone(); toast("已导出到 剪辑\\ ：" + (res.files || []).join(", ")); }
-  else toast(res.error || "导出失败");
+    ? { name: targetVideo.name, mode: "full" }
+    : { name: targetVideo.name, mode: "selected", index: activeSegIdx };
+  setExportButtonsBusy(true, activeSegIdx < 0 ? "正在复制完整录像…" : "导出片段中…");
+  toast(activeSegIdx < 0 ? "正在后台低负载复制完整录像…" : "正在毫秒级关键帧无损导出…");
+  try {
+    const res = await api("/api/videos/export", "POST", payload);
+    if (res.ok) {
+      if (Array.isArray(res.segments)) {
+        targetVideo.segments = res.segments;
+        renderVideoList();
+        renderSegments();
+      }
+      flashExportDone();
+      const secTxt = typeof res.elapsed_ms === "number" ? `（${(res.elapsed_ms / 1000).toFixed(2)}s）` : "";
+      toast("已导出到 剪辑\\ ：" + (res.files || []).join(", ") + secTxt);
+    } else {
+      toast(res.error || "导出失败");
+    }
+  } finally {
+    setExportButtonsBusy(false);
+  }
 }
 
 async function exportAllSegments() {
   if (!activeVideo) { toast("请先选择录像"); return; }
+  if (exportBusy) { toast("正在导出中，请稍候…"); return; }
+  const targetVideo = activeVideo;
+  setExportButtonsBusy(true, "批量导出中…");
   toast("正在批量无损导出全部片段…");
-  const res = await api("/api/videos/export", "POST", { name: activeVideo.name, mode: "all" });
-  if (res.ok) { flashExportDone(); toast(`已批量导出 ${(res.files || []).length} 个片段`); }
-  else toast(res.error || "导出失败");
+  try {
+    const res = await api("/api/videos/export", "POST", { name: targetVideo.name, mode: "all" });
+    if (res.ok) {
+      if (Array.isArray(res.segments)) {
+        targetVideo.segments = res.segments;
+        renderVideoList();
+        renderSegments();
+      }
+      flashExportDone();
+      const secTxt = typeof res.elapsed_ms === "number" ? `（${(res.elapsed_ms / 1000).toFixed(2)}s）` : "";
+      toast(`已批量导出 ${(res.files || []).length} 个片段${secTxt}`);
+    } else {
+      toast(res.error || "导出失败");
+    }
+  } finally {
+    setExportButtonsBusy(false);
+  }
 }
 
 async function confirmDeleteVideo() {
@@ -1274,16 +1377,33 @@ async function confirmDeleteVideo() {
     syncEditorVideo(true);
   }
 }
-function openSelectedFolder() { api("/api/videos/open-folder", "POST", { name: activeVideo ? activeVideo.name : "" }); }
+async function openSelectedFolder() {
+  const payload = { name: activeVideo ? activeVideo.name : "", seg_index: activeSegIdx };
+  const res = await api("/api/videos/open-folder", "POST", payload);
+  if (res && res.ok) {
+    if (res.target === "clip") {
+      toast(`已打开剪辑文件夹并定位：${res.file}`);
+    } else if (res.clip_not_exported) {
+      toast("该片段尚未导出，已打开总录像所在文件夹");
+    }
+  } else if (res && res.error) {
+    toast(res.error);
+  }
+}
 function openSelectedSystem() { if (activeVideo) api("/api/videos/open-system", "POST", { name: activeVideo.name }); }
 
-function renderTimeline() {
+function renderTimelinePlayhead(overrideTime = null) {
   const dur = currentDuration();
-  const cur = videoEl.currentTime || 0;
+  const cur = (overrideTime !== null && isFinite(overrideTime)) ? overrideTime : (videoEl.currentTime || 0);
   const pct = dur > 0 ? Math.min(100, Math.max(0, (cur / dur) * 100)) : 0;
   document.getElementById("tlProgress").style.width = pct.toFixed(2) + "%";
   document.getElementById("tlHead").style.left = pct.toFixed(2) + "%";
   document.getElementById("edPos").textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
+}
+
+function renderTimeline() {
+  const dur = currentDuration();
+  renderTimelinePlayhead();
 
   const rangeEl = document.getElementById("tlRange");
   const inPin = document.getElementById("tlMarkIn");
@@ -1325,7 +1445,7 @@ function renderTimeline() {
   if (!activeVideo || dur <= 0) { mLayer.innerHTML = ""; sLayer.innerHTML = ""; return; }
   mLayer.innerHTML = (activeVideo.markers || []).map(t => {
     const l = Math.min(100, Math.max(0, t / dur * 100)).toFixed(2);
-    return `<div class="tl-marker" style="left:${l}%" title="打点 ${fmtTime(t)}" onclick="event.stopPropagation();videoEl.currentTime=${t};renderTimeline()"></div>`;
+    return `<div class="tl-marker" style="left:${l}%" title="打点 ${fmtTime(t)}" onclick="event.stopPropagation();videoEl.currentTime=${t};renderTimelinePlayhead()"></div>`;
   }).join("");
   sLayer.innerHTML = (activeVideo.segments || []).map((s, idx) => {
     const l = Math.min(100, Math.max(0, s.start / dur * 100)).toFixed(2);
@@ -1336,19 +1456,54 @@ function renderTimeline() {
   }).join("");
 }
 
-// Timeline drag scrubbing
+// Timeline drag scrubbing (smooth 60fps UI playhead + throttled video seek to avoid Range request storms)
 let tlDragging = false;
-function scrubAt(clientX) {
+let tlPendingTime = null;
+let tlLastSeekTs = 0;
+let tlSeekRaf = 0;
+
+function calcScrubTime(clientX) {
   const dur = currentDuration();
-  if (!activeVideo || dur <= 0) return;
+  if (!activeVideo || dur <= 0) return null;
   const rect = document.getElementById("timelineTrack").getBoundingClientRect();
   const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-  videoEl.currentTime = ratio * dur;
-  renderTimeline();
+  return ratio * dur;
 }
-document.getElementById("timelineTrack").addEventListener("mousedown", e => { tlDragging = true; scrubAt(e.clientX); });
-window.addEventListener("mousemove", e => { if (tlDragging) scrubAt(e.clientX); });
-window.addEventListener("mouseup", () => { tlDragging = false; });
+
+function flushScrubSeek(force = false) {
+  tlSeekRaf = 0;
+  if (tlPendingTime === null) return;
+  renderTimelinePlayhead(tlPendingTime);
+  const now = performance.now();
+  if (force || (now - tlLastSeekTs) >= 95) {
+    tlLastSeekTs = now;
+    videoEl.currentTime = tlPendingTime;
+  }
+}
+
+document.getElementById("timelineTrack").addEventListener("mousedown", e => {
+  const t = calcScrubTime(e.clientX);
+  if (t === null) return;
+  tlDragging = true;
+  tlPendingTime = t;
+  flushScrubSeek(true);
+});
+window.addEventListener("mousemove", e => {
+  if (!tlDragging) return;
+  const t = calcScrubTime(e.clientX);
+  if (t === null) return;
+  tlPendingTime = t;
+  if (!tlSeekRaf) tlSeekRaf = requestAnimationFrame(() => flushScrubSeek(false));
+});
+window.addEventListener("mouseup", () => {
+  if (!tlDragging) return;
+  tlDragging = false;
+  if (tlSeekRaf) { cancelAnimationFrame(tlSeekRaf); tlSeekRaf = 0; }
+  if (tlPendingTime !== null) {
+    flushScrubSeek(true);
+    tlPendingTime = null;
+  }
+});
 
 // ---- Stats Views (Real Avatars + Real HD Maps + Right Slide-Over Drawer) ----
 async function loadStats() {
@@ -1862,6 +2017,6 @@ if (initHash && initHash[1]) {
   try { history.replaceState(null, "", window.location.pathname); } catch {}
 }
 pollState();
-loadVideos();
-loadStats();
-setInterval(pollState, 1200);
+// 仅在停留在录像库页时才按需加载视频流，避免刚打开程序就后台拉取 10GB+ 录像
+if (currentPage === "lib") loadVideos();
+if (currentPage === "stats") loadStats();
